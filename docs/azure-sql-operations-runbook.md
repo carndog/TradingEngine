@@ -352,3 +352,44 @@ Perform the whole cutover in one coordinated window. Freeze `main` for the durat
 - Redeploying the previous application build is a **diagnosis step only** and only while writes stay quiesced. If the old build is allowed to serve registrations, they land only in the legacy table; rerunning `Migrate development database` will not synchronise the models, because EF never re-executes an applied migration.
 - If legacy writes occurred after the backfill, stop the cutover there: keep the old build stopped, keep the new build undeployed, and reconcile under a separately reviewed procedure (for example, a reviewed script that replays the affected legacy rows into `MonitoringRules`/`MonitoringRuleRevisions`) before the new application resumes.
 - Never run the migration's `Down`, delete rows from `__EFMigrationsHistory`, or delete revision history to force a re-backfill — each of those destroys committed configuration rather than recovering it.
+
+
+## Active listing uniqueness rollout (#159)
+
+Migration `20261128182308_UniqueActiveInstrumentListing` replaces the active
+exchange/symbol/currency index with a filtered unique exchange/symbol index.
+Configured and Monitored instruments both reserve their listing; logical deletion
+releases that identity while preserving history. Registration checks local identity
+before provider access and returns HTTP 409 with `existingInstrumentId` when known.
+The database remains the authority for racing submissions.
+
+Before rollout, run this read-only diagnostic in the intended private database:
+
+```sql
+SELECT UPPER(LTRIM(RTRIM(Exchange))) AS Exchange,
+       UPPER(LTRIM(RTRIM(Symbol))) AS Symbol,
+       COUNT(*) AS ActiveCount
+FROM WatchedInstruments
+WHERE DeletedAt IS NULL
+GROUP BY UPPER(LTRIM(RTRIM(Exchange))), UPPER(LTRIM(RTRIM(Symbol)))
+HAVING COUNT(*) > 1;
+```
+
+Keep its results private. If it returns any groups, stop and prepare a separately
+approved remediation and recovery plan. Do not automatically delete/merge records
+or reassign prices, signals or revision history. The migration repeats this check
+under a table lock in its transaction and throws before changing the index if a
+conflict exists. Index creation also protects against concurrent writers; allow a
+maintenance window for locking and normal index-build costs.
+
+Hold automatic deployment using the established deployment-hold procedure, apply
+the migration, then deploy the matching API and client. Do not enable the new flow
+against the old constraint. Verify the deployed version and the authenticated
+walkthrough in `etoro-market-data-adapter.md`, including a direct duplicate API
+request, before closing #159. No new application setting or provider permission is
+required. A rollback to the previous application can retain the stronger index;
+the older application may report a generic identifier conflict for the new index,
+but the database still rejects duplicates. If a
+schema downgrade is deliberately required, the Down migration restores the prior
+filtered index without modifying rows, but weakens duplicate protection. Stop
+registration writes during a coordinated rollback and verify history afterwards.

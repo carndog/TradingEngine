@@ -13,7 +13,13 @@
         <strong>@Status</strong>
         @if (_result is not null)
         {
-            @if (_result.ResolutionState == "resolved")
+            @if (_result.ExistingInstrumentId is Guid existingId)
+            {
+                <p>This listing is already registered, regardless of quote currency.
+                    <a href="instruments/@existingId">Open existing instrument</a>
+                </p>
+            }
+            else if (_result.ResolutionState == "resolved")
             {
                 <p>@_result.DisplayName — @_result.ProviderSymbol · @_result.ProviderExchangeName
                     @if (_result.ProviderExchangeId is not null)
@@ -26,6 +32,13 @@
                 @if (_result.ReadinessDetailCode is not null)
                 {
                     <p>@Guidance(_result.ReadinessDetailCode)</p>
+                }
+                @if (CanCorrectUnits)
+                {
+                    <button type="button" @onclick="CorrectUnitsAsync" disabled="@_checking">
+                        Use verified unit (@_result.NativeQuoteCurrency) and check again
+                    </button>
+                    <p>This changes the currency fields only. Review any entered zone values; they will not be converted.</p>
                 }
                 @if (_result.SessionStatus == "closed")
                 {
@@ -66,7 +79,7 @@
         }
         else if (_checking is false)
         {
-            <p>Enter a symbol, exchange and quote currency, then check the exact listing.</p>
+            <p>Enter a symbol and exchange, then check the exact listing. Known currency details will fill automatically.</p>
         }
     </div>
     <p class="te-note">This check does not save the instrument or start collection. You can still register it
@@ -78,6 +91,7 @@
     [Parameter] public string Exchange { get; set; } = string.Empty;
     [Parameter] public string QuoteCurrency { get; set; } = string.Empty;
     [Parameter] public string NativeQuoteCurrency { get; set; } = string.Empty;
+    [Parameter] public EventCallback<InstrumentVerificationUpdate> OnVerified { get; set; }
 
     private VerifyInstrumentRequest? _inputs;
     private InstrumentVerificationResponse? _result;
@@ -87,11 +101,15 @@
     private bool _disposed;
 
     private bool InputsMissing => string.IsNullOrWhiteSpace(Symbol)
-        || string.IsNullOrWhiteSpace(Exchange) || string.IsNullOrWhiteSpace(QuoteCurrency);
+        || string.IsNullOrWhiteSpace(Exchange);
+
+    private bool CanCorrectUnits => _result is
+        { ResolutionState: "resolved", NativeQuoteCurrency: not null,
+          ReadinessDetailCode: "market_data.quote_currency_conflict" };
 
     private string Status => _checking ? "Checking" : ResultStatus;
 
-    private string ResultStatus => _result?.ResolutionState switch
+    private string ResultStatus => _result?.ExistingInstrumentId is not null ? "Already added" : _result?.ResolutionState switch
     {
         "resolved" => "Recognised",
         "not-found" => "Not found",
@@ -116,7 +134,14 @@
         if (inputs != _inputs)
         {
             CancelRequest();
+            bool sameListing = string.Equals(inputs.Symbol?.Trim(), _inputs?.Symbol?.Trim(), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(inputs.Exchange?.Trim(), _inputs?.Exchange?.Trim(), StringComparison.OrdinalIgnoreCase);
             _inputs = inputs;
+            if (sameListing && _result?.ExistingInstrumentId is not null)
+            {
+                return;
+            }
+
             _result = null;
             _error = null;
         }
@@ -142,6 +167,10 @@
             {
                 _result = response.Value;
                 _error = response.Error;
+                if (_result is not null)
+                {
+                    await ApplyResultAsync(inputs, _result, false);
+                }
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -155,6 +184,40 @@
                 _checking = false;
             }
         }
+    }
+
+    private async Task ApplyResultAsync(
+        VerifyInstrumentRequest inputs, InstrumentVerificationResponse result, bool correctUnits)
+    {
+        VerifyInstrumentRequest applied = inputs;
+        if (result.ResolutionState == "resolved")
+        {
+            string? native = result.ReadinessDetailCode == "market_data.quote_currency_source_conflict"
+                ? null : result.NativeQuoteCurrency;
+            string? enteredNative = inputs.NativeQuoteCurrency?.Trim().ToUpperInvariant();
+            applied = new VerifyInstrumentRequest(result.Symbol, result.Exchange, result.QuoteCurrency,
+                string.IsNullOrWhiteSpace(enteredNative) ? native : enteredNative);
+            if (correctUnits && native is not null)
+            {
+                applied = applied with { QuoteCurrency = native, NativeQuoteCurrency = native };
+            }
+        }
+
+        _inputs = applied;
+        await OnVerified.InvokeAsync(new InstrumentVerificationUpdate(applied, result));
+    }
+
+    private async Task CorrectUnitsAsync()
+    {
+        if (_checking || _disposed || CanCorrectUnits is false)
+        {
+            return;
+        }
+
+        InstrumentVerificationResponse result = _result!;
+        _result = null;
+        await ApplyResultAsync(_inputs!, result, true);
+        await VerifyAsync();
     }
 
     private void CancelRequest()

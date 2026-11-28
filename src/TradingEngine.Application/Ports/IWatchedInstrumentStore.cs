@@ -7,6 +7,11 @@ namespace TradingEngine.Application.Ports;
 
 public interface IWatchedInstrumentStore
 {
+    Task<Guid?> FindActiveIdAsync(
+        string exchange,
+        string symbol,
+        CancellationToken cancellationToken);
+
     Task<Result<WatchedInstrumentRegistrationReceipt>> AddAsync(
         WatchedInstrumentRegistration registration,
         CancellationToken cancellationToken);

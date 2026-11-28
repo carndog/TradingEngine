@@ -17,4 +17,5 @@ public sealed record InstrumentVerificationResponse(
     string SessionStatus,
     string? SessionDetailCode,
     VerificationQuoteDto? Quote,
-    string? QuoteDetailCode);
+    string? QuoteDetailCode,
+    Guid? ExistingInstrumentId = null);

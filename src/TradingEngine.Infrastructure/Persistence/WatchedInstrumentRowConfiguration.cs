@@ -74,10 +74,10 @@ internal sealed class WatchedInstrumentRowConfiguration : IEntityTypeConfigurati
         builder.Property(row => row.RowVersion)
             .IsRowVersion();
 
-        builder.HasIndex(row => new { row.Exchange, row.Symbol, row.QuoteCurrency })
+        builder.HasIndex(row => new { row.Exchange, row.Symbol })
             .IsUnique()
             .HasFilter("[DeletedAt] IS NULL")
-            .HasDatabaseName("UX_WatchedInstruments_Exchange_Symbol_QuoteCurrency");
+            .HasDatabaseName("UX_WatchedInstruments_Exchange_Symbol");
 
         builder.ToTable(table => table.HasCheckConstraint(
             "CK_WatchedInstruments_SamplingIntervalSeconds",

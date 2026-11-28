@@ -111,7 +111,7 @@ public sealed class WatchedInstrumentDeletionMigrationTests
             duplicateActive.Parameters.AddWithValue("@id", Guid.NewGuid());
             SqlException? violation = Assert.Throws<SqlException>(
                 () => duplicateActive.ExecuteNonQueryAsync().GetAwaiter().GetResult());
-            Assert.That(violation!.Message, Does.Contain("UX_WatchedInstruments_Exchange_Symbol_QuoteCurrency"));
+            Assert.That(violation!.Message, Does.Contain("UX_WatchedInstruments_Exchange_Symbol"));
         }
 
         await using (SqlCommand markDeleted = verify.CreateCommand())

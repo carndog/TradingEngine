@@ -4,6 +4,7 @@ using TradingEngine.Application.MarketData;
 using TradingEngine.Application.PriceCollection;
 using TradingEngine.Application.Tests.Listings;
 using TradingEngine.Application.Tests.PriceCollection;
+using TradingEngine.Application.Tests.WatchedInstruments.Register;
 using TradingEngine.Application.WatchedInstruments.Status;
 using TradingEngine.Application.WatchedInstruments.Verify;
 using TradingEngine.Domain.Results;
@@ -20,6 +21,7 @@ public sealed class VerifyInstrumentHandlerTests
     private StubMarketSessionPolicy _sessions = null!;
     private ManualTimeProvider _time = null!;
     private VerifyInstrumentHandler _handler = null!;
+    private CapturingWatchedInstrumentStore _store = null!;
 
     [SetUp]
     public void SetUp()
@@ -29,8 +31,9 @@ public sealed class VerifyInstrumentHandlerTests
         _sessions = new StubMarketSessionPolicy();
         _time = new ManualTimeProvider();
         FakeClock clock = new(Now);
+        _store = new CapturingWatchedInstrumentStore();
         _handler = new VerifyInstrumentHandler(_provider, _units,
-            new MonitoringReadinessEvaluator(_units, _sessions, clock), _sessions, clock, _time);
+            new MonitoringReadinessEvaluator(_units, _sessions, clock), _sessions, clock, _time, _store);
     }
 
     [Test]
@@ -307,6 +310,78 @@ public sealed class VerifyInstrumentHandlerTests
 
         Assert.That(result.IsFailure, Is.True);
         Assert.That(called, Is.False);
+    }
+
+    [TestCase("USD")]
+    [TestCase("GBP")]
+    [TestCase("")]
+    public async Task HandleAsync_ExistingListing_ReturnsReferenceWithoutCallingProvider(string currency)
+    {
+        Guid existingId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        _store.ExistingInstrumentId = existingId;
+        _provider.ListingResponder = (_, _) => throw new InvalidOperationException("Provider is unavailable");
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(
+            new VerifyInstrument(" demo-2 ", " xtest ", currency), CancellationToken.None);
+
+        Assert.That(result.Value.ExistingInstrumentId, Is.EqualTo(existingId));
+        Assert.That(_store.RequestedIdentity, Is.EqualTo(("XTEST", "DEMO-2")));
+        Assert.That(_provider.Requests, Is.Empty);
+        Assert.That(_store.AddedRegistration, Is.Null);
+    }
+
+    [TestCase("", "USD", "USD")]
+    [TestCase(" usd ", "USD", "USD")]
+    [TestCase("", null, "")]
+    public async Task HandleAsync_OptionalCurrency_UsesOnlyTrustedUnit(string entered, string? native, string expected)
+    {
+        _units.Result = new NativeQuoteUnitResolution(native, null, native, false);
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(
+            Command with { QuoteCurrency = entered }, CancellationToken.None);
+
+        Assert.That(result.Value.Identity.QuoteCurrency, Is.EqualTo(expected));
+        Assert.That(result.Value.NativeQuoteCurrency, Is.EqualTo(native));
+        Assert.That(result.Value.Quote is not null, Is.EqualTo(native is not null));
+        Assert.That(_store.AddedRegistration, Is.Null);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task HandleAsync_SourceConflict_DoesNotOfferUntrustedUnitForAutofill(bool persistedConflict)
+    {
+        if (persistedConflict)
+        {
+            _units.Result = new NativeQuoteUnitResolution("USD", null, "GBP", true);
+        }
+        else
+        {
+            _provider.ListingResponder = (query, _) => Task.FromResult<Result<MarketListing>>(
+                new MarketListing("eToro", 4242, query.Symbol, "Test Exchange", 5, "Demo", "GBP"));
+        }
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(
+            Command with { QuoteCurrency = "" }, CancellationToken.None);
+
+        Assert.That(result.Value.NativeQuoteCurrency, Is.Null);
+        Assert.That(result.Value.Identity.QuoteCurrency, Is.Empty);
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(MarketDataErrors.QuoteCurrencySourceConflict.Code));
+        Assert.That(_provider.Requests, Is.Empty);
+    }
+
+    [Test]
+    public async Task HandleAsync_SourceChangesDuringReadiness_DoesNotAutofillConflictingUnits()
+    {
+        _units.Responder = (_, _) => Task.FromResult<Result<NativeQuoteUnitResolution>>(
+            new NativeQuoteUnitResolution("USD", null, "USD", _units.Calls.Count > 1));
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(
+            Command with { QuoteCurrency = "" }, CancellationToken.None);
+
+        Assert.That(result.Value.NativeQuoteCurrency, Is.Null);
+        Assert.That(result.Value.Identity.QuoteCurrency, Is.Empty);
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(MarketDataErrors.QuoteCurrencySourceConflict.Code));
+        Assert.That(_provider.Requests, Is.Empty);
     }
 
     private static Result<MarketQuote> Quote(MarketInstrumentIdentity identity) => new MarketQuote(

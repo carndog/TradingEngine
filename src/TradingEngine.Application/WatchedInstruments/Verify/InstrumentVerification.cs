@@ -15,5 +15,7 @@ public sealed record InstrumentVerification(
     MarketQuote? Quote,
     string? QuoteDetailCode)
 {
+    public Guid? ExistingInstrumentId { get; init; }
+
     public bool ReadyForMonitoring => Listing is not null && ReadinessDetailCode is null;
 }

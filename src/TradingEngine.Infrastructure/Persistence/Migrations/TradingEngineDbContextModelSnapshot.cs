@@ -621,9 +621,9 @@ namespace TradingEngine.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Exchange", "Symbol", "QuoteCurrency")
+                    b.HasIndex("Exchange", "Symbol")
                         .IsUnique()
-                        .HasDatabaseName("UX_WatchedInstruments_Exchange_Symbol_QuoteCurrency")
+                        .HasDatabaseName("UX_WatchedInstruments_Exchange_Symbol")
                         .HasFilter("[DeletedAt] IS NULL");
 
                     b.ToTable("WatchedInstruments", null, t =>
