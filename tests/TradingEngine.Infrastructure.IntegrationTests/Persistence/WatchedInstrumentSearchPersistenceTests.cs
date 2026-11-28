@@ -89,13 +89,13 @@ public sealed class WatchedInstrumentSearchPersistenceTests
     }
 
     [Test]
-    public async Task SearchAsync_OrdersDeterministicallyBySymbolExchangeCurrency()
+    public async Task SearchAsync_OrdersBySymbolAndExchange_PreservesQuoteCurrency()
     {
         await SeedAsync(
             ("BETA-1", "XTEST", "USD"),
             ("ALPHA-1", "ZTEST", "USD"),
             ("ALPHA-1", "XTEST", "USD"),
-            ("ALPHA-1", "XTEST", "GBP"));
+            ("ALPHA-1", "ATEST", "GBP"));
 
         Result<WatchedInstrumentPage> page = await SearchAsync(null, 1, 25);
 
@@ -107,7 +107,7 @@ public sealed class WatchedInstrumentSearchPersistenceTests
                 page.Value.Items.Select(item => (item.Symbol, item.Exchange, item.QuoteCurrency)),
                 Is.EqualTo(new[]
                 {
-                    ("ALPHA-1", "XTEST", "GBP"),
+                    ("ALPHA-1", "ATEST", "GBP"),
                     ("ALPHA-1", "XTEST", "USD"),
                     ("ALPHA-1", "ZTEST", "USD"),
                     ("BETA-1", "XTEST", "USD")

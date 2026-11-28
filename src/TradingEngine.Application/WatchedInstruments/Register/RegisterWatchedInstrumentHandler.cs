@@ -53,6 +53,13 @@ public sealed class RegisterWatchedInstrumentHandler
             return fields.Error;
         }
 
+        Guid? existingId = await _store.FindActiveIdAsync(
+            fields.Value.Exchange, fields.Value.Symbol, cancellationToken);
+        if (existingId is not null)
+        {
+            return WatchedInstrumentErrors.DuplicateBusinessKey.WithExtension("existingInstrumentId", existingId.Value);
+        }
+
         if (Enum.IsDefined(command.MonitoringState) is false)
         {
             return WatchedInstrumentErrors.MonitoringStateUndefined;
@@ -201,6 +208,17 @@ public sealed class RegisterWatchedInstrumentHandler
 
         if (stored.IsFailure)
         {
+            if (stored.Error.Code == WatchedInstrumentErrors.DuplicateBusinessKey.Code
+                || stored.Error.Code == InstrumentListingErrors.ConcurrentChange.Code)
+            {
+                existingId = await _store.FindActiveIdAsync(
+                    fields.Value.Exchange, fields.Value.Symbol, cancellationToken);
+                if (existingId is not null)
+                {
+                    return WatchedInstrumentErrors.DuplicateBusinessKey.WithExtension("existingInstrumentId", existingId.Value);
+                }
+            }
+
             return stored.Error;
         }
 

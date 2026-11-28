@@ -53,6 +53,19 @@ internal sealed class CapturingWatchedInstrumentStore : IWatchedInstrumentStore
 
     public (string? Query, int Page, int PageSize)? RequestedSearch { get; private set; }
 
+    public Guid? ExistingInstrumentId { get; set; }
+
+    public Func<Guid?>? ActiveIdResponder { get; set; }
+
+    public (string Exchange, string Symbol)? RequestedIdentity { get; private set; }
+
+    public Task<Guid?> FindActiveIdAsync(string exchange, string symbol, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        RequestedIdentity = (exchange, symbol);
+        return Task.FromResult(ActiveIdResponder is null ? ExistingInstrumentId : ActiveIdResponder());
+    }
+
     public Task<Result<WatchedInstrumentRegistrationReceipt>> AddAsync(
         WatchedInstrumentRegistration registration,
         CancellationToken cancellationToken)

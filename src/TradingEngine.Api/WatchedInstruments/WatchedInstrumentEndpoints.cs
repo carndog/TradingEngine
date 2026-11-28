@@ -79,7 +79,7 @@ internal static class WatchedInstrumentEndpoints
             result.Listing?.Provider, result.Listing?.ProviderSymbol, result.Listing?.ProviderExchangeName,
             result.Listing?.ProviderExchangeId, result.Listing?.DisplayName, result.NativeQuoteCurrency,
             result.ReadyForMonitoring, result.ReadinessDetailCode, FormatSessionStatus(result.Session.Status),
-            result.Session.ReasonCode, quote, result.QuoteDetailCode));
+            result.Session.ReasonCode, quote, result.QuoteDetailCode, result.ExistingInstrumentId));
     }
 
     private static async Task<Results<Created<WatchedInstrumentResponse>, ProblemHttpResult>> RegisterAsync(

@@ -46,6 +46,17 @@ internal sealed class StubWatchedInstrumentStore : IWatchedInstrumentStore
         AddResult = GeneratedId;
     }
 
+    public Guid? ExistingInstrumentId { get; set; }
+
+    public (string Exchange, string Symbol)? RequestedIdentity { get; private set; }
+
+    public Task<Guid?> FindActiveIdAsync(string exchange, string symbol, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        RequestedIdentity = (exchange, symbol);
+        return Task.FromResult(ExistingInstrumentId);
+    }
+
     public Task<Result<WatchedInstrumentRegistrationReceipt>> AddAsync(
         WatchedInstrumentRegistration registration,
         CancellationToken cancellationToken)

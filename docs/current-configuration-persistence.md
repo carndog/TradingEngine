@@ -22,7 +22,7 @@ The model consists of the watched-instrument table, the monitoring-rule aggregat
 | `LastChangedAt` | `datetime2(7)` | Required, UTC; check constraint enforces `LastChangedAt >= CreatedAt`. |
 | `RowVersion` | `rowversion` | Optimistic-concurrency token for the instrument's settings (monitoring state and sampling interval), independent of the monitoring-rule aggregate token. |
 
-A unique index `UX_WatchedInstruments_Exchange_Symbol_QuoteCurrency` on `(Exchange, Symbol, QuoteCurrency)` prevents duplicate instruments.
+A unique index `UX_WatchedInstruments_Exchange_Symbol` on `(Exchange, Symbol)`, filtered by `DeletedAt IS NULL`, prevents a second active listing regardless of quote currency or monitoring state. Deleted records retain their history and do not reserve the active identity.
 
 `MonitoringRules`:
 

@@ -17,7 +17,7 @@ namespace TradingEngine.Infrastructure.Persistence;
 
 public sealed class SqlServerWatchedInstrumentStore : IWatchedInstrumentStore
 {
-    private const string BusinessKeyIndexName = "UX_WatchedInstruments_Exchange_Symbol_QuoteCurrency";
+    private const string BusinessKeyIndexName = "UX_WatchedInstruments_Exchange_Symbol";
     private const string ListingKeyIndexName = "UX_ListingConfigurations_Exchange_Symbol";
     private const string RegistrationCreatedBy = "watched-instrument-registration";
 
@@ -30,6 +30,18 @@ public sealed class SqlServerWatchedInstrumentStore : IWatchedInstrumentStore
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+    }
+
+    public Task<Guid?> FindActiveIdAsync(
+        string exchange,
+        string symbol,
+        CancellationToken cancellationToken)
+    {
+        return _context.WatchedInstruments
+            .AsNoTracking()
+            .Where(row => row.Exchange == exchange && row.Symbol == symbol && row.DeletedAt == null)
+            .Select(row => (Guid?)row.Id)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<Result<WatchedInstrumentRegistrationReceipt>> AddAsync(

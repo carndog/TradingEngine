@@ -17,6 +17,56 @@ public sealed class RegisterWatchedInstrumentHandlerTests
 {
     private static readonly Instant Now = Instant.FromUtc(2026, 1, 2, 9, 30);
 
+    [TestCase(MonitoringState.Configured, "usd")]
+    [TestCase(MonitoringState.Configured, "gbp")]
+    [TestCase(MonitoringState.Monitored, "usd")]
+    [TestCase(MonitoringState.Monitored, "gbp")]
+    public async Task HandleAsync_ExistingListing_RejectsBeforeProviderOrWrites(MonitoringState state, string currency)
+    {
+        Guid existingId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        CapturingWatchedInstrumentStore store = new() { ExistingInstrumentId = existingId };
+        StubMarketDataProvider provider = new()
+        {
+            ListingResponder = (_, _) => throw new InvalidOperationException("Provider is unavailable")
+        };
+        StubNativeQuoteUnitMap units = new();
+        FakeClock clock = new(Now);
+        RegisterWatchedInstrumentHandler handler = new(clock, store, provider, units,
+            new MonitoringReadinessEvaluator(units, new StubMarketSessionPolicy(), clock));
+        RegisterWatchedInstrument command = new(" demo-2 ", " xtest ", currency, 60, state,
+            CreateDefinition(), "synthetic-admin");
+
+        Result<WatchedInstrumentRegistrationOutcome> result = await handler.HandleAsync(command, CancellationToken.None);
+
+        Assert.That(result.Error.Code, Is.EqualTo(WatchedInstrumentErrors.DuplicateBusinessKey.Code));
+        Assert.That(result.Error.Extensions!["existingInstrumentId"], Is.EqualTo(existingId));
+        Assert.That(store.RequestedIdentity, Is.EqualTo(("XTEST", "DEMO-2")));
+        Assert.That(store.AddedRegistration, Is.Null);
+        Assert.That(units.Calls, Is.Empty);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task HandleAsync_ConcurrentRegistrationWins_ReturnsDuplicateWithExistingReference(bool listingConflict)
+    {
+        Guid existingId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        Error conflict = listingConflict ? InstrumentListingErrors.ConcurrentChange : WatchedInstrumentErrors.DuplicateBusinessKey;
+        int lookups = 0;
+        CapturingWatchedInstrumentStore store = new(conflict)
+        {
+            ActiveIdResponder = () => ++lookups == 1 ? null : existingId
+        };
+        RegisterWatchedInstrumentHandler handler = CreateHandler(new FakeClock(Now), store);
+        RegisterWatchedInstrument command = new("DEMO-2", "XTEST", "GBP", 60,
+            MonitoringState.Configured, CreateDefinition(), "synthetic-admin");
+
+        Result<WatchedInstrumentRegistrationOutcome> result = await handler.HandleAsync(command, CancellationToken.None);
+
+        Assert.That(result.Error.Code, Is.EqualTo(WatchedInstrumentErrors.DuplicateBusinessKey.Code));
+        Assert.That(result.Error.Extensions!["existingInstrumentId"], Is.EqualTo(existingId));
+        Assert.That(lookups, Is.EqualTo(2));
+    }
+
     [Test]
     public async Task HandleAsync_WithValidCommand_UsesClockAndStoresRegistration()
     {

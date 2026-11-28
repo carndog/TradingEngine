@@ -164,6 +164,61 @@ public sealed class InstrumentVerificationEndpointTests
         AssertNoWrites();
     }
 
+    [TestCase("USD")]
+    [TestCase("GBP")]
+    [TestCase(null)]
+    public async Task VerifyAsync_ExistingListing_ReturnsExistingReferenceWithoutProviderOrWrites(string? currency)
+    {
+        _store.ExistingInstrumentId = _store.GeneratedId;
+        _provider.ListingResponder = (_, _) => throw new InvalidOperationException("Provider is unavailable");
+        using HttpClient client = Client();
+
+        HttpResponseMessage response = await client.PostAsJsonAsync("/api/watched-instruments/verify",
+            new VerifyInstrumentRequest(" demo-2 ", " xtest ", currency));
+        InstrumentVerificationResponse? body = await response.Content.ReadFromJsonAsync<InstrumentVerificationResponse>();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.Headers.CacheControl!.NoStore, Is.True);
+        Assert.That(body!.ExistingInstrumentId, Is.EqualTo(_store.GeneratedId));
+        Assert.That(_provider.ListingQueries, Is.Empty);
+        Assert.That(_provider.QuoteRequests, Is.Empty);
+        AssertNoWrites();
+    }
+
+    [Test]
+    public async Task VerifyAsync_WithoutCurrency_ReturnsKnownUnitWithoutWrites()
+    {
+        using HttpClient client = Client();
+
+        HttpResponseMessage response = await client.PostAsJsonAsync("/api/watched-instruments/verify",
+            Request with { QuoteCurrency = null });
+        InstrumentVerificationResponse? body = await response.Content.ReadFromJsonAsync<InstrumentVerificationResponse>();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(body!.QuoteCurrency, Is.EqualTo("USD"));
+        Assert.That(body.NativeQuoteCurrency, Is.EqualTo("USD"));
+        AssertNoWrites();
+    }
+
+    [TestCase("configured")]
+    [TestCase("monitored")]
+    public async Task RegisterAsync_ExistingListingWithDifferentCurrency_ReturnsConflictAndReference(string state)
+    {
+        _store.ExistingInstrumentId = _store.GeneratedId;
+        _provider.ListingResponder = (_, _) => throw new InvalidOperationException("Provider is unavailable");
+        using HttpClient client = Client();
+
+        HttpResponseMessage response = await client.PostAsJsonAsync("/api/watched-instruments",
+            new RegisterWatchedInstrumentRequest(" demo-2 ", " xtest ", "GBP", 60, state, 4, [], []));
+        System.Text.Json.JsonElement body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(body.GetProperty("code").GetString(), Is.EqualTo("watched_instrument.duplicate_business_key"));
+        Assert.That(body.GetProperty("existingInstrumentId").GetGuid(), Is.EqualTo(_store.GeneratedId));
+        Assert.That(_provider.ListingQueries, Is.Empty);
+        AssertNoWrites();
+    }
+
     private HttpClient Client()
     {
         HttpClient client = _factory.CreateClient();

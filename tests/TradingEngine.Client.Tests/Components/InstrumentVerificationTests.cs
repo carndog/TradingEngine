@@ -208,6 +208,164 @@ public sealed class InstrumentVerificationTests
         Assert.That(cut.Markup, Does.Contain("session has expired"));
     }
 
+    [TestCase("open", true)]
+    [TestCase("closed", false)]
+    public async Task VerifyAsync_RecognisedOnCreatePage_AutofillsAndRetainsOtherFields(string session, bool quote)
+    {
+        InstrumentVerificationResponse response = Recognised() with { SessionStatus = session };
+        if (quote is false)
+        {
+            response = response with { Quote = null };
+        }
+
+        _http.Enqueue(Json(response));
+        IRenderedComponent<InstrumentCreatePage> cut = CreatePage(" demo-2 ", " xtest ", "");
+        cut.Find("input[aria-label='Lower bound']").Input("10");
+        cut.Find("input[aria-label='Level']").Input("11");
+        cut.Find("input[aria-label='Upper bound']").Input("12");
+        cut.Find("input[aria-label='Sampling interval seconds']").Input("300");
+        cut.Find("select[aria-label='Monitoring state']").Input("monitored");
+
+        await VerifyPageAsync(cut);
+
+        Assert.That(Field(cut, "Symbol"), Is.EqualTo("DEMO-2"));
+        Assert.That(Field(cut, "Exchange"), Is.EqualTo("XTEST"));
+        Assert.That(Field(cut, "Quote currency"), Is.EqualTo("USD"));
+        Assert.That(Field(cut, "Native quote unit"), Is.EqualTo("USD"));
+        Assert.That(Field(cut, "Lower bound"), Is.EqualTo("10"));
+        Assert.That(Field(cut, "Level"), Is.EqualTo("11"));
+        Assert.That(Field(cut, "Upper bound"), Is.EqualTo("12"));
+        Assert.That(Field(cut, "Sampling interval seconds"), Is.EqualTo("300"));
+        Assert.That(cut.Markup, Does.Contain("Recognised"));
+        Assert.That(cut.Markup, Does.Contain("Synthetic Demo"));
+        Assert.That(_http.RequestCount, Is.EqualTo(1));
+    }
+
+    [TestCase(null, "market_data.quote_currency_unconfigured")]
+    [TestCase(null, "market_data.quote_currency_source_conflict")]
+    public async Task VerifyAsync_UntrustedUnit_LeavesCurrencyUnfilled(string? native, string code)
+    {
+        _http.Enqueue(Json(Recognised() with
+        {
+            QuoteCurrency = "", NativeQuoteCurrency = native, ReadinessDetailCode = code,
+            ReadyForMonitoring = false, Quote = null
+        }));
+        IRenderedComponent<InstrumentCreatePage> cut = CreatePage(" demo-2 ", " xtest ", "");
+
+        await VerifyPageAsync(cut);
+
+        Assert.That(Field(cut, "Symbol"), Is.EqualTo("DEMO-2"));
+        Assert.That(Field(cut, "Quote currency"), Is.Empty);
+        Assert.That(Field(cut, "Native quote unit"), Is.Empty);
+        Assert.That(cut.FindAll("section[aria-label='Instrument verification'] button"), Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task CorrectUnitsAsync_ExplicitCorrection_RechecksWithoutConvertingZones()
+    {
+        _http.Enqueue(Json(Recognised() with
+        {
+            QuoteCurrency = "GBP", ReadinessDetailCode = "market_data.quote_currency_conflict",
+            ReadyForMonitoring = false, Quote = null
+        }));
+        VerifyInstrumentRequest? corrected = null;
+        _http.Enqueue(async (request, token) =>
+        {
+            corrected = await request.Content!.ReadFromJsonAsync<VerifyInstrumentRequest>(token);
+            return Json(Recognised());
+        });
+        IRenderedComponent<InstrumentCreatePage> cut = CreatePage("DEMO-2", "XTEST", " gbp ");
+        cut.Find("input[aria-label='Native quote unit']").Input("gbp");
+        cut.Find("input[aria-label='Level']").Input("11");
+        await VerifyPageAsync(cut);
+        Assert.That(Field(cut, "Quote currency"), Is.EqualTo("GBP"));
+        Assert.That(Field(cut, "Native quote unit"), Is.EqualTo("GBP"));
+
+        await cut.FindAll("section[aria-label='Instrument verification'] button")[1].ClickAsync(new());
+
+        Assert.That(corrected, Is.EqualTo(new VerifyInstrumentRequest("DEMO-2", "XTEST", "USD", "USD")));
+        Assert.That(Field(cut, "Quote currency"), Is.EqualTo("USD"));
+        Assert.That(Field(cut, "Native quote unit"), Is.EqualTo("USD"));
+        Assert.That(Field(cut, "Level"), Is.EqualTo("11"));
+        Assert.That(cut.Markup, Does.Contain("Recognised"));
+        Assert.That(cut.FindAll("section[aria-label='Instrument verification'] button"), Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task VerifyAsync_ExistingListing_BlocksRegistrationAcrossCurrencyEditsUntilIdentityChanges()
+    {
+        Guid existingId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        _http.Enqueue(Json(Recognised() with { ResolutionState = "unavailable", ExistingInstrumentId = existingId, Quote = null }));
+        IRenderedComponent<InstrumentCreatePage> cut = CreatePage("DEMO-2", "XTEST", "USD");
+
+        await VerifyPageAsync(cut);
+
+        Assert.That(cut.Markup, Does.Contain("Already added"));
+        Assert.That(cut.Find("section[aria-label='Instrument verification'] a").GetAttribute("href"),
+            Is.EqualTo($"instruments/{existingId}"));
+        Assert.That(cut.Find("button.te-primary").HasAttribute("disabled"), Is.True);
+        cut.Find("input[aria-label='Quote currency']").Input("GBP");
+        Assert.That(cut.Markup, Does.Contain("Already added"));
+        Assert.That(cut.Find("button.te-primary").HasAttribute("disabled"), Is.True);
+        await cut.Find("button.te-primary").ClickAsync(new());
+        Assert.That(_http.RequestCount, Is.EqualTo(1));
+        cut.Find("input[aria-label='Symbol']").Input("NEW-1");
+        Assert.That(cut.Markup, Does.Not.Contain("Already added"));
+        Assert.That(cut.Find("button.te-primary").HasAttribute("disabled"), Is.False);
+        cut.Find("input[aria-label='Symbol']").Input("DEMO-2");
+        Assert.That(cut.Find("button.te-primary").HasAttribute("disabled"), Is.False);
+    }
+
+    [TestCase("ambiguous")]
+    [TestCase("not-found")]
+    [TestCase("unavailable")]
+    public async Task VerifyAsync_UnrecognisedResult_DoesNotAutofill(string state)
+    {
+        _http.Enqueue(Json(Recognised() with { ResolutionState = state }));
+        IRenderedComponent<InstrumentCreatePage> cut = CreatePage(" demo-2 ", " xtest ", "");
+
+        await VerifyPageAsync(cut);
+
+        Assert.That(Field(cut, "Symbol"), Is.EqualTo(" demo-2 "));
+        Assert.That(Field(cut, "Quote currency"), Is.Empty);
+        Assert.That(Field(cut, "Native quote unit"), Is.Empty);
+    }
+
+    [Test]
+    public async Task VerifyAsync_LateResponseOnCreatePage_DoesNotOverwriteEdits()
+    {
+        TaskCompletionSource<HttpResponseMessage> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _http.Enqueue((_, _) => pending.Task);
+        IRenderedComponent<InstrumentCreatePage> cut = CreatePage("DEMO-2", "XTEST", "USD");
+        Task checking = VerifyPageAsync(cut);
+        cut.WaitForAssertion(() => Assert.That(_http.RequestCount, Is.EqualTo(1)));
+
+        cut.Find("input[aria-label='Symbol']").Input("NEW-1");
+        cut.Find("input[aria-label='Quote currency']").Input("GBP");
+        pending.SetResult(Json(Recognised()));
+        await checking;
+
+        Assert.That(Field(cut, "Symbol"), Is.EqualTo("NEW-1"));
+        Assert.That(Field(cut, "Quote currency"), Is.EqualTo("GBP"));
+        Assert.That(Field(cut, "Native quote unit"), Is.Empty);
+        Assert.That(cut.Markup, Does.Not.Contain("Synthetic Demo"));
+    }
+
+    private IRenderedComponent<InstrumentCreatePage> CreatePage(string symbol, string exchange, string currency)
+    {
+        IRenderedComponent<InstrumentCreatePage> cut = _context.Render<InstrumentCreatePage>();
+        cut.Find("input[aria-label='Symbol']").Input(symbol);
+        cut.Find("input[aria-label='Exchange']").Input(exchange);
+        cut.Find("input[aria-label='Quote currency']").Input(currency);
+        return cut;
+    }
+
+    private static Task VerifyPageAsync(IRenderedComponent<InstrumentCreatePage> cut) =>
+        cut.Find("section[aria-label='Instrument verification'] button").ClickAsync(new());
+
+    private static string? Field(IRenderedComponent<InstrumentCreatePage> cut, string label) =>
+        cut.Find($"input[aria-label='{label}']").GetAttribute("value");
+
     private IRenderedComponent<InstrumentVerification> Render() => _context.Render<InstrumentVerification>(parameters => parameters
         .Add(component => component.Symbol, "DEMO-2")
         .Add(component => component.Exchange, "XTEST")

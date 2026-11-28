@@ -74,7 +74,7 @@ public static class WatchedInstrumentErrors
 
     public static readonly Error DuplicateBusinessKey = Error.Conflict(
         "watched_instrument.duplicate_business_key",
-        "A watched instrument with the same exchange, symbol and quote currency already exists.");
+        "A watched instrument with the same exchange and symbol already exists, regardless of quote currency.");
 
     public static readonly Error RequestRequired = Error.Validation(
         "watched_instrument.request_required",

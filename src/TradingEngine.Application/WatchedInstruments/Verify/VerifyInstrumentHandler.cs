@@ -17,10 +17,11 @@ public sealed class VerifyInstrumentHandler
     private readonly IMarketSessionPolicy _sessions;
     private readonly IClock _clock;
     private readonly TimeProvider _timeProvider;
+    private readonly IWatchedInstrumentStore _store;
 
     public VerifyInstrumentHandler(IMarketDataProvider provider, INativeQuoteUnitMap units,
         MonitoringReadinessEvaluator readiness, IMarketSessionPolicy sessions, IClock clock,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider, IWatchedInstrumentStore store)
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _units = units ?? throw new ArgumentNullException(nameof(units));
@@ -28,17 +29,30 @@ public sealed class VerifyInstrumentHandler
         _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
     }
 
     public async Task<Result<InstrumentVerification>> HandleAsync(
         VerifyInstrument command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        Result<WatchedInstrumentFields> validated = WatchedInstrument.Validate(
-            command.Symbol, command.Exchange, command.QuoteCurrency, 60);
-        if (validated.IsFailure)
+        Result<string> symbol = WatchedInstrument.NormalizeSymbol(command.Symbol);
+        if (symbol.IsFailure)
         {
-            return validated.Error;
+            return symbol.Error;
+        }
+
+        Result<string> exchange = WatchedInstrument.NormalizeExchange(command.Exchange);
+        if (exchange.IsFailure)
+        {
+            return exchange.Error;
+        }
+
+        Result<string> currency = string.IsNullOrWhiteSpace(command.QuoteCurrency)
+            ? string.Empty : WatchedInstrument.NormalizeQuoteCurrency(command.QuoteCurrency);
+        if (currency.IsFailure)
+        {
+            return currency.Error;
         }
 
         Result<string>? requestedUnit = command.NativeQuoteCurrency is null
@@ -48,14 +62,19 @@ public sealed class VerifyInstrumentHandler
             return requestedUnit.Error;
         }
 
-        WatchedInstrumentFields fields = validated.Value;
-        MarketInstrumentIdentity identity = new(fields.Exchange, fields.Symbol, fields.QuoteCurrency);
+        MarketInstrumentIdentity identity = new(exchange.Value, symbol.Value, currency.Value);
+        Guid? existingId = await _store.FindActiveIdAsync(identity.Exchange, identity.Symbol, cancellationToken);
         MarketSessionDecision session = MarketSessionDecision.FromStatus(ExchangeSessionStatus.CalendarUnavailable);
         using CancellationTokenSource budget = new(RequestBudget, _timeProvider);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, budget.Token);
         InstrumentVerification result = new(identity, ListingResolutionState.Unavailable, null, null,
             null, MarketDataErrors.ProviderUnavailable.Code, session, null, null);
+        if (existingId is not null)
+        {
+            return result with { ExistingInstrumentId = existingId };
+        }
+
         InstrumentVerificationStage stage = InstrumentVerificationStage.Session;
 
         try
@@ -85,12 +104,18 @@ public sealed class VerifyInstrumentHandler
             }
 
             string? nativeUnit = resolved.Value.NativeQuoteCurrency ?? sources.Value.NativeQuoteCurrency;
-            result = result with { NativeQuoteCurrency = nativeUnit };
             if (sources.Value.SourceConflict
                 || (resolved.Value.NativeQuoteCurrency is not null && sources.Value.NativeQuoteCurrency is not null
                     && resolved.Value.NativeQuoteCurrency != sources.Value.NativeQuoteCurrency))
             {
                 return result with { ReadinessDetailCode = MarketDataErrors.QuoteCurrencySourceConflict.Code };
+            }
+
+            result = result with { NativeQuoteCurrency = nativeUnit };
+            if (identity.QuoteCurrency.Length == 0 && nativeUnit is not null)
+            {
+                identity = identity with { QuoteCurrency = nativeUnit };
+                result = result with { Identity = identity };
             }
 
             if (nativeUnit is not null && requestedUnit is { IsSuccess: true } && requestedUnit.Value != nativeUnit)
@@ -103,6 +128,15 @@ public sealed class VerifyInstrumentHandler
             result = result with { ReadinessDetailCode = ready.IsFailure ? ready.Error.Code : null };
             if (ready.IsFailure)
             {
+                if (ready.Error.Code == MarketDataErrors.QuoteCurrencySourceConflict.Code)
+                {
+                    return result with
+                    {
+                        NativeQuoteCurrency = null,
+                        Identity = identity with { QuoteCurrency = currency.Value }
+                    };
+                }
+
                 return result;
             }
 

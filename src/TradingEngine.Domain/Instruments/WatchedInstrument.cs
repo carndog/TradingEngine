@@ -268,7 +268,7 @@ public sealed class WatchedInstrument
         return Result.Success();
     }
 
-    private static Result<string> NormalizeSymbol(string? symbol)
+    public static Result<string> NormalizeSymbol(string? symbol)
     {
         if (string.IsNullOrWhiteSpace(symbol))
         {
@@ -290,7 +290,7 @@ public sealed class WatchedInstrument
         return normalized;
     }
 
-    private static Result<string> NormalizeExchange(string? exchange)
+    public static Result<string> NormalizeExchange(string? exchange)
     {
         if (string.IsNullOrWhiteSpace(exchange))
         {
@@ -312,7 +312,7 @@ public sealed class WatchedInstrument
         return normalized;
     }
 
-    private static Result<string> NormalizeQuoteCurrency(string? quoteCurrency)
+    public static Result<string> NormalizeQuoteCurrency(string? quoteCurrency)
     {
         if (string.IsNullOrWhiteSpace(quoteCurrency))
         {
