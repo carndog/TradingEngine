@@ -96,6 +96,27 @@ public sealed class InstrumentVerificationEndpointTests
     }
 
     [Test]
+    public async Task VerifyAsync_LocalDevelopmentWithoutPrincipal_ReturnsQuoteWithoutWrites()
+    {
+        using WebApplicationFactory<Program> localFactory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Authentication:EasyAuth:TrustPlatformHeaders"] = "false"
+            })));
+        using HttpClient client = localFactory.CreateClient();
+
+        HttpResponseMessage response = await client.PostAsJsonAsync("/api/watched-instruments/verify", Request);
+        InstrumentVerificationResponse? body = await response.Content.ReadFromJsonAsync<InstrumentVerificationResponse>();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(response.Headers.CacheControl!.NoStore, Is.True);
+        Assert.That(body!.ResolutionState, Is.EqualTo("resolved"));
+        Assert.That(body.Quote, Is.Not.Null);
+        Assert.That(_provider.ListingQueries, Has.Count.EqualTo(1));
+        AssertNoWrites();
+    }
+
+    [Test]
     public async Task VerifyAsync_UnknownListing_ReturnsNotFoundStateWithoutWrites()
     {
         _provider.ListingResponder = (_, _) => Task.FromResult<Result<MarketListing>>(MarketDataErrors.InstrumentMappingUnresolved);

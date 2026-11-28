@@ -29,7 +29,7 @@
                 }
                 @if (_result.SessionStatus == "closed")
                 {
-                    <p>The exchange session is closed. Check for a quote when it reopens.</p>
+                    <p>@ClosedSessionGuidance(_result.SessionDetailCode)</p>
                 }
                 else if (_result.SessionStatus is "unconfigured" or "calendar-unavailable")
                 {
@@ -176,6 +176,14 @@
         "delayed" => "Provider timeliness: delayed. This is a sampled quote, not a live stream.",
         "realtime" => "Provider timeliness: realtime. This is a snapshot at the times shown, not a live stream.",
         _ => "Provider timeliness: unknown. This may be the last available quote."
+    };
+
+    private static string ClosedSessionGuidance(string? code) => code switch
+    {
+        "price_collection.holiday" => "The exchange is closed for a trading holiday. Check for a quote on its next trading day.",
+        "price_collection.exceptional_closure" => "The exchange has an exceptional closure. Check for a quote when it reopens.",
+        "price_collection.outside_replacement_session" => "The exchange is outside its adjusted trading hours. Check for a quote during its next scheduled session.",
+        _ => "The exchange session is closed. Check for a quote when it reopens."
     };
 
     private static string Guidance(string? code) => code switch

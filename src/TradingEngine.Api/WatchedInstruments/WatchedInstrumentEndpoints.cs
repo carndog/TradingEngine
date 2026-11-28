@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Options;
 using NodaTime;
+using TradingEngine.Api.Authentication;
 using TradingEngine.Application.Listings;
 using TradingEngine.Application.PriceCollection;
 using TradingEngine.Application.WatchedInstruments;
@@ -44,9 +46,10 @@ internal static class WatchedInstrumentEndpoints
         VerifyInstrumentRequest? request,
         VerifyInstrumentHandler handler,
         HttpContext context,
+        IOptions<EasyAuthOptions> authentication,
         CancellationToken cancellationToken)
     {
-        if (context.User.Identity?.IsAuthenticated is not true)
+        if (authentication.Value.TrustPlatformHeaders && context.User.Identity?.IsAuthenticated is not true)
         {
             return ApiProblemDetails.Unauthorized("authentication.principal_required", "Sign in to verify an instrument.");
         }

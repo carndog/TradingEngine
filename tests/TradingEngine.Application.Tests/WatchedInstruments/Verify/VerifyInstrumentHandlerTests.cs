@@ -182,6 +182,91 @@ public sealed class VerifyInstrumentHandlerTests
     }
 
     [Test]
+    public async Task HandleAsync_ListingProviderThrows_SanitizesResolutionFailure()
+    {
+        _provider.ListingResponder = (_, _) => throw new InvalidOperationException("synthetic-private-listing-detail");
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(Command, CancellationToken.None);
+
+        Assert.That(result.Value.ResolutionState, Is.EqualTo(ListingResolutionState.Unavailable));
+        Assert.That(result.Value.ResolutionDetailCode, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(result.Value.QuoteDetailCode, Is.Null);
+        Assert.That(_provider.Requests, Is.Empty);
+        Assert.That(result.Value.ToString(), Does.Not.Contain("synthetic-private-listing-detail"));
+    }
+
+    [TestCase(1, false)]
+    [TestCase(2, false)]
+    [TestCase(1, true)]
+    [TestCase(2, true)]
+    public async Task HandleAsync_UnitResolutionThrows_ReportsReadinessFailure(int failingCall, bool timeout)
+    {
+        _units.Responder = (_, _) =>
+        {
+            if (_units.Calls.Count == failingCall)
+            {
+                if (timeout)
+                {
+                    throw new TimeoutException("synthetic-private-unit-detail");
+                }
+
+                throw new InvalidOperationException("synthetic-private-unit-detail");
+            }
+
+            return Task.FromResult(_units.Result);
+        };
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(Command, CancellationToken.None);
+
+        Assert.That(result.Value.ResolutionState, Is.EqualTo(ListingResolutionState.Resolved));
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(timeout
+            ? MarketDataErrors.ProviderTimeout.Code : MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(result.Value.ReadyForMonitoring, Is.False);
+        Assert.That(result.Value.QuoteDetailCode, Is.Null);
+        Assert.That(_provider.Requests, Is.Empty);
+        Assert.That(result.Value.ToString(), Does.Not.Contain("synthetic-private-unit-detail"));
+    }
+
+    [TestCase(1)]
+    [TestCase(3)]
+    [TestCase(4)]
+    public async Task HandleAsync_SessionPolicyThrows_ReturnsSanitizedCalendarFailure(int failingCall)
+    {
+        _sessions.Responder = (_, _) => _sessions.Calls.Count == failingCall
+            ? throw new InvalidOperationException("synthetic-private-calendar-detail") : ExchangeSessionStatus.Open;
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(Command, CancellationToken.None);
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.ResolutionState, Is.EqualTo(failingCall == 1
+            ? ListingResolutionState.Unavailable : ListingResolutionState.Resolved));
+        Assert.That(result.Value.Session.Status, Is.EqualTo(ExchangeSessionStatus.CalendarUnavailable));
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo("price_collection.calendar_unavailable"));
+        Assert.That(result.Value.ReadyForMonitoring, Is.False);
+        Assert.That(result.Value.QuoteDetailCode, Is.Null);
+        Assert.That(result.Value.Quote, Is.Null);
+        Assert.That(_provider.Requests, Has.Count.EqualTo(failingCall == 4 ? 1 : 0));
+        Assert.That(result.Value.ToString(), Does.Not.Contain("synthetic-private-calendar-detail"));
+    }
+
+    [Test]
+    public async Task HandleAsync_ReadinessPolicyThrows_ReportsReadinessFailure()
+    {
+        _sessions.Responder = (_, _) => _sessions.Calls.Count == 2
+            ? throw new InvalidOperationException("synthetic-private-readiness-detail") : ExchangeSessionStatus.Open;
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(Command, CancellationToken.None);
+
+        Assert.That(result.Value.ResolutionState, Is.EqualTo(ListingResolutionState.Resolved));
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(result.Value.ReadyForMonitoring, Is.False);
+        Assert.That(result.Value.QuoteDetailCode, Is.Null);
+        Assert.That(_provider.Requests, Is.Empty);
+        Assert.That(result.Value.ToString(), Does.Not.Contain("synthetic-private-readiness-detail"));
+    }
+
+    [Test]
     public async Task HandleAsync_DeadlineExpiresDuringQuote_CancelsAndRetainsRecognisedListing()
     {
         _provider.Responder = async (_, token) =>

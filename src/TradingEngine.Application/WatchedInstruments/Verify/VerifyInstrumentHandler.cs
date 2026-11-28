@@ -50,15 +50,19 @@ public sealed class VerifyInstrumentHandler
 
         WatchedInstrumentFields fields = validated.Value;
         MarketInstrumentIdentity identity = new(fields.Exchange, fields.Symbol, fields.QuoteCurrency);
-        MarketSessionDecision session = _sessions.GetDecision(identity.Exchange, _clock.GetCurrentInstant());
+        MarketSessionDecision session = MarketSessionDecision.FromStatus(ExchangeSessionStatus.CalendarUnavailable);
         using CancellationTokenSource budget = new(RequestBudget, _timeProvider);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, budget.Token);
         InstrumentVerification result = new(identity, ListingResolutionState.Unavailable, null, null,
             null, MarketDataErrors.ProviderUnavailable.Code, session, null, null);
+        InstrumentVerificationStage stage = InstrumentVerificationStage.Session;
 
         try
         {
+            session = _sessions.GetDecision(identity.Exchange, _clock.GetCurrentInstant());
+            result = result with { Session = session };
+            stage = InstrumentVerificationStage.Listing;
             Result<MarketListing> resolved = await _provider.ResolveListingAsync(
                 new MarketListingQuery(identity.Exchange, identity.Symbol), linked.Token);
             if (resolved.IsFailure)
@@ -72,6 +76,7 @@ public sealed class VerifyInstrumentHandler
             }
 
             result = result with { ResolutionState = ListingResolutionState.Resolved, Listing = resolved.Value };
+            stage = InstrumentVerificationStage.Readiness;
             Result<NativeQuoteUnitResolution> sources = await _units.ResolveAsync(
                 identity.Exchange, identity.Symbol, linked.Token);
             if (sources.IsFailure)
@@ -101,6 +106,7 @@ public sealed class VerifyInstrumentHandler
                 return result;
             }
 
+            stage = InstrumentVerificationStage.Session;
             session = _sessions.GetDecision(identity.Exchange, _clock.GetCurrentInstant());
             result = result with { Session = session };
             if (session.Status != ExchangeSessionStatus.Open)
@@ -108,7 +114,9 @@ public sealed class VerifyInstrumentHandler
                 return result with { QuoteDetailCode = session.BlockingError?.Code };
             }
 
+            stage = InstrumentVerificationStage.Quote;
             Result<MarketQuote> quote = await _provider.GetCurrentQuoteAsync(identity, linked.Token);
+            stage = InstrumentVerificationStage.Session;
             session = _sessions.GetDecision(identity.Exchange, _clock.GetCurrentInstant());
             result = result with { Session = session };
             if (session.Status != ExchangeSessionStatus.Open)
@@ -142,9 +150,25 @@ public sealed class VerifyInstrumentHandler
         {
             string code = exception is OperationCanceledException or TimeoutException
                 ? MarketDataErrors.ProviderTimeout.Code : MarketDataErrors.ProviderUnavailable.Code;
-            if (result.Listing is null)
+            if (stage == InstrumentVerificationStage.Session)
+            {
+                MarketSessionDecision unavailable = MarketSessionDecision.FromStatus(ExchangeSessionStatus.CalendarUnavailable);
+                return result with
+                {
+                    Session = unavailable,
+                    ResolutionDetailCode = result.Listing is null ? unavailable.ReasonCode : result.ResolutionDetailCode,
+                    ReadinessDetailCode = unavailable.ReasonCode
+                };
+            }
+
+            if (stage == InstrumentVerificationStage.Listing)
             {
                 return result with { ResolutionDetailCode = code, ReadinessDetailCode = code };
+            }
+
+            if (stage == InstrumentVerificationStage.Readiness)
+            {
+                return result with { ReadinessDetailCode = code };
             }
 
             return result with { QuoteDetailCode = code };

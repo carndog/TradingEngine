@@ -79,6 +79,25 @@ public sealed class InstrumentVerificationTests
         Assert.That(cut.Markup, Does.Contain(guidance));
     }
 
+    [TestCase("price_collection.holiday", "closed for a trading holiday")]
+    [TestCase("price_collection.exceptional_closure", "exceptional closure")]
+    [TestCase("price_collection.outside_replacement_session", "adjusted trading hours")]
+    [TestCase("price_collection.session_closed", "session is closed")]
+    [TestCase(null, "session is closed")]
+    public async Task VerifyAsync_ClosedSession_ShowsReasonAndPreservesRecognition(string? code, string guidance)
+    {
+        _http.Enqueue(Json(Recognised() with { SessionStatus = "closed", SessionDetailCode = code, Quote = null }));
+        IRenderedComponent<InstrumentVerification> cut = Render();
+
+        await cut.Find("button").ClickAsync(new());
+
+        Assert.That(cut.Markup, Does.Contain("Recognised"));
+        Assert.That(cut.Markup, Does.Contain("Ready for monitoring after registration"));
+        Assert.That(cut.Markup, Does.Contain(guidance));
+        Assert.That(cut.Markup, Does.Contain("No quote available"));
+        Assert.That(cut.Markup, Does.Not.Contain("Bid:"));
+    }
+
     [TestCase("symbol")]
     [TestCase("exchange")]
     [TestCase("currency")]
