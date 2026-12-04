@@ -20,6 +20,7 @@ internal static class RateLimitPolicies
         ArgumentNullException.ThrowIfNull(context);
 
         return context.Request.Path.StartsWithSegments(DatabaseProbePath)
+            || context.Request.Path.StartsWithSegments("/health/price-collection")
             ? DatabaseProbe
             : ForAdminRequest(context.Request);
     }
