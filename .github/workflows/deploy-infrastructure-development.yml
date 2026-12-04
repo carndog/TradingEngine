@@ -6,11 +6,17 @@ on:
     paths:
       - 'infra/**'
       - '.github/scripts/*'
+      - '.github/workflows/deploy-infrastructure-production.yml'
+      - '.github/workflows/release-production.yml'
+      - '.github/workflows/copy-production-database.yml'
       - '.github/workflows/deploy-infrastructure-development.yml'
   pull_request:
     paths:
       - 'infra/**'
       - '.github/scripts/*'
+      - '.github/workflows/deploy-infrastructure-production.yml'
+      - '.github/workflows/release-production.yml'
+      - '.github/workflows/copy-production-database.yml'
       - '.github/workflows/deploy-infrastructure-development.yml'
   workflow_dispatch:
 
@@ -62,6 +68,12 @@ jobs:
 
       - name: Validate weekly configuration preflight
         run: python3 .github/scripts/test-weekly-report-settings.py
+
+      - name: Validate production isolation and release gates
+        run: |
+          python3 .github/scripts/test-production.py
+          az bicep build --file infra/production.bicep --stdout > /dev/null
+          az bicep lint --file infra/production.bicep
 
       - name: Lint Bicep
         run: az bicep lint --file infra/main.bicep
@@ -197,8 +209,9 @@ jobs:
     name: Deploy development infrastructure
     needs: validate
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      vars.DEPLOYMENT_HOLD != 'true' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     environment: development
     permissions:

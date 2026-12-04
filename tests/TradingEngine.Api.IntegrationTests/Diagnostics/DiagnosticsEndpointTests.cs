@@ -125,6 +125,21 @@ public sealed class DiagnosticsEndpointTests
         });
     }
 
+    [TestCase("dev", "Development")]
+    [TestCase("prod", "Production")]
+    [TestCase("synthetic-private-value", "Unknown")]
+    public async Task Version_WithDeploymentConfiguration_ReturnsOnlyRecognisedLabel(string configured, string expected)
+    {
+        using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Deployment:Environment"] = configured })));
+        HttpClient client = factory.CreateClient();
+
+        VersionResponse? response = await client.GetFromJsonAsync<VersionResponse>("/version");
+
+        Assert.That(response!.DeploymentEnvironment, Is.EqualTo(expected));
+    }
+
     private static WebApplicationFactory<Program> CreateFactory()
     {
         return new WebApplicationFactory<Program>()

@@ -102,7 +102,16 @@ app.MapHealthChecks(
 
 app.MapGet(
         "/version",
-        (ApplicationVersionProvider versionProvider) => TypedResults.Ok(versionProvider.GetCurrent()))
+        (ApplicationVersionProvider versionProvider, IConfiguration configuration) =>
+            TypedResults.Ok(versionProvider.GetCurrent() with
+            {
+                DeploymentEnvironment = configuration["Deployment:Environment"] switch
+                {
+                    "dev" => "Development",
+                    "prod" => "Production",
+                    _ => "Unknown"
+                }
+            }))
     .AllowAnonymous()
     .DisableRateLimiting();
 
