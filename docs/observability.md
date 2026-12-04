@@ -248,3 +248,27 @@ The infrastructure workflow (monitoring resources, app setting) and the applicat
 5. **Version, environment and correlation fields** — the build-identity query above returns `application.version`, `application.commit` and `deployment.environment = Production` (App Service environment name) on the rows.
 6. **Application and deployment logs** — App Service → **Log stream** (or `az webapp log tail`) shows the Linux stdout application output including the startup log line; `az webapp log download` returns `/home/LogFiles` with the container console output and HTTP logs; deployment history is visible in Deployment Center and via `az webapp log deployment show`.
 7. **Sensitive-data absence** — the `search` query for the synthetic probe key / synthetic header value returns no rows; `dependencies` rows contain no SQL statement text.
+
+
+## Persisted price collection health
+
+`GET /health/price-collection` checks the latest `RetrievedAt` in saved `PriceObservations`.
+It requires the existing `X-Database-Probe-Key` header and shares the database probe rate
+and concurrency limits. It returns HTTP 200 only when collection is enabled and the saved
+timestamp is within `Diagnostics:PriceCollectionMaxAgeSeconds` (default 1800 seconds).
+Stale, absent or future timestamps, disabled collection, invalid thresholds and database
+failures return HTTP 503. Database failure messages are sanitised. Responses use `no-store`.
+
+The JSON includes `status`, `description`, `lastCollectedAtUtc`, `ageSeconds`, `checkedAtUtc`,
+`maxAgeSeconds` and `collectionEnabled`; timestamps and ages are null when unavailable.
+This measures the last successfully saved retrieval, not the provider's quote timestamp or
+an attempted polling tick. It is a global collection heartbeat, not proof that every
+instrument is current. It does not exempt market closures: configure the monitoring
+schedule/threshold for the deployment's sessions. Always-open instruments allow continuous
+monitoring. The bounded SQL aggregate has five-second connection and command timeouts;
+monitor query cost when scaling the observation history.
+
+`/health` intentionally remains process liveness only. Use the new endpoint for collection
+monitoring. Deploy the application and the infrastructure auth-path change together; Easy
+Auth then permits this path through to the application's existing probe-key protection.
+Neither the endpoint nor its tests send provider requests, notifications or orders.

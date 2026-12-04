@@ -54,7 +54,8 @@ app.UseExceptionHandler(handler =>
             .ExecuteAsync(context)));
 
 app.UseWhen(
-    context => context.Request.Path.StartsWithSegments("/health/database"),
+    context => context.Request.Path.StartsWithSegments("/health/database")
+        || context.Request.Path.StartsWithSegments("/health/price-collection"),
     branch => branch.UseMiddleware<DatabaseProbeKeyMiddleware>());
 
 app.UseWhen(
@@ -74,7 +75,8 @@ app.MapHealthChecks(
         "/health",
         new HealthCheckOptions
         {
-            Predicate = check => check.Tags.Contains("database") is false,
+            Predicate = check => check.Tags.Contains("database") is false
+                && check.Tags.Contains("price-collection") is false,
             ResponseWriter = HealthResponseWriter.WriteAsync
         })
     .AllowAnonymous()
@@ -86,6 +88,15 @@ app.MapHealthChecks(
         {
             Predicate = check => check.Tags.Contains("database"),
             ResponseWriter = HealthResponseWriter.WriteAsync
+        })
+    .AllowAnonymous();
+
+app.MapHealthChecks(
+        "/health/price-collection",
+        new HealthCheckOptions
+        {
+            Predicate = check => check.Tags.Contains("price-collection"),
+            ResponseWriter = PriceCollectionHealthResponseWriter.WriteAsync
         })
     .AllowAnonymous();
 
