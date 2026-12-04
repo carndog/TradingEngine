@@ -16,7 +16,10 @@ internal static class DiagnosticsServiceCollectionExtensions
 
         services.AddApiTelemetry(configuration, environmentName);
         services.AddSingleton<ApplicationVersionProvider>();
+        services.AddSingleton<ILastCollectedPriceReader>(
+            new SqlLastCollectedPriceReader(connectionString ?? string.Empty));
         services.AddHealthChecks()
+            .AddCheck<PriceCollectionHealthCheck>("price-collection", tags: ["price-collection"])
             .Add(new HealthCheckRegistration(
                 "database",
                 _ => new DatabaseReadinessHealthCheck(connectionString),

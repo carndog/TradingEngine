@@ -329,6 +329,7 @@ resource webAppAuth 'Microsoft.Web/sites/config@2023-12-01' = if (configureEntra
       excludedPaths: [
         '/health'
         '/health/database'
+        '/health/price-collection'
         '/version'
         '/signin.html'
         '/css/app.css'
