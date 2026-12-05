@@ -155,6 +155,50 @@ class CopyTests(unittest.TestCase):
         self.source = {'state': 'Stopped', 'resourceGroup': 'rg-tradingengine-dev', 'tags': {'environment': 'dev'}}
         self.destination = {'state': 'Stopped', 'resourceGroup': 'rg-tradingengine-prod', 'tags': {'environment': 'prod'}}
         self.database = {'status': 'Online', 'sku': {'tier': 'Basic'}}
+        self.source_resource = {'properties': {'state': 'Stopped', 'resourceGroup': 'rg-tradingengine-dev'},
+                                'tags': {'environment': 'dev'}}
+        self.destination_resource = {'properties': {'state': 'Stopped', 'resourceGroup': 'rg-tradingengine-prod'},
+                                     'tags': {'environment': 'prod'}}
+
+    def test_ReadApp_ArmResponse_UsesOnlyGetAndPreservesValidationFields(self):
+        response = subprocess.CompletedProcess([], 0, json.dumps(self.source_resource), '')
+        with patch.object(copy_database.subprocess, 'run', return_value=response) as command:
+            app = copy_database.read_app('synthetic-subscription', 'rg-tradingengine-dev',
+                                         'app-tradingengine-dev-synthetic')
+        self.assertEqual(app, self.source)
+        command.assert_called_once_with(
+            ['az', 'rest', '--method', 'get', '--url',
+             'https://management.azure.com/subscriptions/synthetic-subscription/resourceGroups/'
+             'rg-tradingengine-dev/providers/Microsoft.Web/sites/app-tradingengine-dev-synthetic?api-version=2023-12-01',
+             '--output', 'json', '--only-show-errors'], capture_output=True, text=True, timeout=1800)
+
+    def test_CopyDatabase_UnsafeArmResponse_StopsBeforeMutation(self):
+        for target in (0, 1):
+            for field, value in (('state', 'Running'), ('resourceGroup', 'other-group'),
+                                 ('state', None), ('properties', None), ('tags', None),
+                                 ('tags', {'environment': 'other'})):
+                with self.subTest(target=target, field=field, value=value):
+                    apps = copy.deepcopy([self.source_resource, self.destination_resource])
+                    if field in ('properties', 'tags'):
+                        apps[target][field] = value
+                    else:
+                        apps[target]['properties'][field] = value
+                    replies = [{'id': 'synthetic-subscription'}, *apps, self.database, []]
+                    with patch.object(copy_database, 'az', side_effect=replies) as azure:
+                        with self.assertRaises(ValueError):
+                            copy_database.copy_database(self.copy_environment())
+                    self.assertFalse(any('copy' in call.args or 'update' in call.args
+                                         for call in azure.call_args_list))
+
+    def test_CopyDatabase_AppReadDenied_StopsBeforeMutationWithoutLeakingDiagnostics(self):
+        responses = [subprocess.CompletedProcess([], 0, '{"id":"synthetic-subscription"}', ''),
+                     subprocess.CompletedProcess([], 1, '', 'private Azure response')]
+        with patch.object(copy_database.subprocess, 'run', side_effect=responses) as command:
+            with self.assertRaisesRegex(ValueError, 'Azure operation failed') as error:
+                copy_database.copy_database(self.copy_environment())
+        self.assertNotIn('private Azure response', str(error.exception))
+        self.assertEqual(command.call_count, 2)
+        self.assertEqual(command.call_args.args[0][1:4], ['rest', '--method', 'get'])
 
     def test_copy_requires_stopped_source_and_destination(self):
         for app in (self.source, self.destination):
@@ -197,19 +241,26 @@ class CopyTests(unittest.TestCase):
             self.assertEqual(azure.call_args_list, [unittest.mock.call('account', 'show')])
 
     def test_existing_destination_stops_before_mutation(self):
-        replies = [{'id': 'synthetic-subscription'}, self.source, self.destination,
+        replies = [{'id': 'synthetic-subscription'}, self.source_resource, self.destination_resource,
                    self.database, [{'name': 'sqldb-tradingengine-prod'}]]
         with patch.object(copy_database, 'az', side_effect=replies) as azure:
             with self.assertRaises(ValueError):
                 copy_database.copy_database(self.copy_environment())
-            self.assertTrue(all(call.args[1] in ('show', 'db') for call in azure.call_args_list))
+            self.assertTrue(all(call.args[:2] in (('account', 'show'), ('rest', '--method'), ('sql', 'db'))
+                                for call in azure.call_args_list))
             self.assertFalse(any('copy' in call.args or 'update' in call.args for call in azure.call_args_list))
 
     def test_copy_uses_isolated_targets_and_tags_only_online_destination(self):
-        replies = [{'id': 'synthetic-subscription'}, self.source, self.destination,
+        replies = [{'id': 'synthetic-subscription'}, self.source_resource, self.destination_resource,
                    self.database, [], {}, {'status': 'Copying'}, {'status': 'Online'}, {}]
         with patch.object(copy_database, 'az', side_effect=replies) as azure, patch.object(copy_database.time, 'sleep'):
             copy_database.copy_database(self.copy_environment())
+        for group, app_name in (('rg-tradingengine-dev', 'app-tradingengine-dev-synthetic'),
+                                ('rg-tradingengine-prod', 'app-tradingengine-prod-synthetic')):
+            azure.assert_any_call('rest', '--method', 'get', '--url',
+                                  'https://management.azure.com/subscriptions/synthetic-subscription/'
+                                  f'resourceGroups/{group}/providers/Microsoft.Web/sites/{app_name}?api-version=2023-12-01')
+        self.assertFalse(any(call.args[0] == 'webapp' for call in azure.call_args_list))
         azure.assert_any_call('sql', 'db', 'copy', '--resource-group', 'rg-tradingengine-dev',
                               '--server', 'sql-tradingengine-dev-synthetic', '--name', 'sqldb-tradingengine-dev',
                               '--dest-resource-group', 'rg-tradingengine-prod',
@@ -219,7 +270,7 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(mutations[-1].args[2], 'update')
 
     def test_copy_failure_does_not_delete_or_restart_resources(self):
-        replies = [{'id': 'synthetic-subscription'}, self.source, self.destination,
+        replies = [{'id': 'synthetic-subscription'}, self.source_resource, self.destination_resource,
                    self.database, [], ValueError('synthetic Azure failure')]
         with patch.object(copy_database, 'az', side_effect=replies) as azure:
             with self.assertRaises(ValueError):

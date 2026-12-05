@@ -20,6 +20,18 @@ def az(*arguments):
     return json.loads(result.stdout or 'null')
 
 
+def read_app(subscription_id, resource_group, name):
+    url = (f'https://management.azure.com/subscriptions/{subscription_id}/resourceGroups/{resource_group}'
+           f'/providers/Microsoft.Web/sites/{name}?api-version=2023-12-01')
+    resource = az('rest', '--method', 'get', '--url', url)
+    if (not isinstance(resource, dict) or not isinstance(resource.get('properties'), dict)
+            or not isinstance(resource.get('tags'), dict)):
+        raise ValueError('Incomplete app resource response.')
+    properties = resource['properties']
+    return {'state': properties.get('state'), 'resourceGroup': properties.get('resourceGroup') or '',
+            'tags': resource['tags']}
+
+
 def validate(source_app, destination_app, source_db, destination_databases):
     for app, group, label in ((source_app, SOURCE_GROUP, 'dev'), (destination_app, DESTINATION_GROUP, 'prod')):
         if (app.get('state') != 'Stopped' or app.get('resourceGroup', '').lower() != group
@@ -44,21 +56,30 @@ def copy_database(env):
                          ('DESTINATION_SQL_SERVER_NAME', 'sql-tradingengine-prod-')):
         if not re.fullmatch(prefix + '[a-z0-9]+', names[name]):
             raise ValueError('Invalid source or destination name.')
+    print('Checking the Azure subscription.', flush=True)
     account = az('account', 'show')
     if account['id'].lower() != env['AZURE_SUBSCRIPTION_ID'].lower():
         raise ValueError('Unexpected subscription.')
-    source_app = az('webapp', 'show', '--resource-group', SOURCE_GROUP, '--name', names['SOURCE_WEBAPP_NAME'])
-    destination_app = az('webapp', 'show', '--resource-group', DESTINATION_GROUP, '--name', names['DESTINATION_WEBAPP_NAME'])
+    print('Reading the source app state and environment.', flush=True)
+    source_app = read_app(account['id'], SOURCE_GROUP, names['SOURCE_WEBAPP_NAME'])
+    print('Reading the destination app state and environment.', flush=True)
+    destination_app = read_app(account['id'], DESTINATION_GROUP, names['DESTINATION_WEBAPP_NAME'])
+    print('Reading the source database.', flush=True)
     source_db = az('sql', 'db', 'show', '--resource-group', SOURCE_GROUP, '--server', names['SOURCE_SQL_SERVER_NAME'], '--name', SOURCE_DATABASE)
+    print('Checking for an existing destination database.', flush=True)
     destinations = az('sql', 'db', 'list', '--resource-group', DESTINATION_GROUP, '--server', names['DESTINATION_SQL_SERVER_NAME'])
+    print('Validating stopped apps, source tier and absent destination.', flush=True)
     validate(source_app, destination_app, source_db, destinations)
+    print('Starting the database copy.', flush=True)
     az('sql', 'db', 'copy', '--resource-group', SOURCE_GROUP, '--server', names['SOURCE_SQL_SERVER_NAME'],
        '--name', SOURCE_DATABASE, '--dest-resource-group', DESTINATION_GROUP,
        '--dest-server', names['DESTINATION_SQL_SERVER_NAME'], '--dest-name', DESTINATION_DATABASE)
+    print('Waiting for the destination database to be online.', flush=True)
     for attempt in range(120):
         copied = az('sql', 'db', 'show', '--resource-group', DESTINATION_GROUP,
                     '--server', names['DESTINATION_SQL_SERVER_NAME'], '--name', DESTINATION_DATABASE)
         if copied.get('status') == 'Online':
+            print('Tagging the online destination database.', flush=True)
             az('sql', 'db', 'update', '--resource-group', DESTINATION_GROUP,
                '--server', names['DESTINATION_SQL_SERVER_NAME'], '--name', DESTINATION_DATABASE,
                '--set', 'tags.environment=prod', 'tags.project=trading-engine')
