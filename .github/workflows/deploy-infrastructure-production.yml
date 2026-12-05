@@ -1,0 +1,96 @@
+name: Production infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply the reviewed and cost-approved plan (false previews only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-operations
+  cancel-in-progress: false
+
+jobs:
+  infrastructure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-infrastructure
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RESOURCE_GROUP: rg-tradingengine-prod
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      COST_APPROVED: ${{ vars.PRODUCTION_COST_APPROVED }}
+      PRODUCTION_DATABASE_VERIFIED: ${{ vars.PRODUCTION_DATABASE_VERIFIED }}
+      SQL_SERVER_NAME: ${{ vars.AZURE_SQL_SERVER_NAME }}
+      SQL_DATABASE_NAME: sqldb-tradingengine-prod
+      AZURE_SQL_ENTRA_ADMIN_LOGIN: ${{ secrets.AZURE_SQL_ENTRA_ADMIN_LOGIN }}
+      AZURE_SQL_ENTRA_ADMIN_OBJECT_ID: ${{ secrets.AZURE_SQL_ENTRA_ADMIN_OBJECT_ID }}
+      AZURE_SQL_ENTRA_ADMIN_PRINCIPAL_TYPE: ${{ secrets.AZURE_SQL_ENTRA_ADMIN_PRINCIPAL_TYPE }}
+      AZURE_DATABASE_PROBE_KEY: ${{ secrets.AZURE_DATABASE_PROBE_KEY }}
+      AZURE_ENTRA_AUTH_CLIENT_ID: ${{ secrets.AZURE_ENTRA_AUTH_CLIENT_ID }}
+      AZURE_ENTRA_AUTH_ALLOWED_PRINCIPALS: ${{ secrets.AZURE_ENTRA_AUTH_ALLOWED_PRINCIPALS }}
+      ETORO_MARKET_DATA_API_KEY: ${{ secrets.ETORO_MARKET_DATA_API_KEY }}
+      ETORO_MARKET_DATA_USER_KEY: ${{ secrets.ETORO_MARKET_DATA_USER_KEY }}
+      ETORO_MARKET_DATA_EXCHANGE_MAP: ${{ secrets.ETORO_MARKET_DATA_EXCHANGE_MAP }}
+      ETORO_MARKET_DATA_QUOTE_CURRENCY_MAP: ${{ secrets.ETORO_MARKET_DATA_QUOTE_CURRENCY_MAP }}
+      PRICE_COLLECTION_EXCHANGE_SESSIONS: ${{ secrets.PRICE_COLLECTION_EXCHANGE_SESSIONS }}
+      WEEKLY_REPORT_SETTINGS: ${{ secrets.WEEKLY_REPORT_SETTINGS }}
+      ACS_EMAIL_CONNECTION_STRING: ${{ secrets.ACS_EMAIL_CONNECTION_STRING }}
+      ACS_EMAIL_SENDER_ADDRESS: ${{ secrets.ACS_EMAIL_SENDER_ADDRESS }}
+      ACS_EMAIL_RECIPIENT_ADDRESSES: ${{ secrets.ACS_EMAIL_RECIPIENT_ADDRESSES }}
+      ASSET_EMAIL_COOLDOWN: ${{ secrets.ASSET_EMAIL_COOLDOWN }}
+      ENABLE_PRICE_COLLECTION: ${{ vars.ENABLE_PRICE_COLLECTION }}
+      ENABLE_RECOMMENDATIONS: ${{ vars.ENABLE_RECOMMENDATIONS }}
+      ENABLE_NOTIFICATIONS: ${{ vars.ENABLE_NOTIFICATIONS }}
+      ENABLE_PIPELINE_FAILURE_ALERTS: ${{ vars.ENABLE_PIPELINE_FAILURE_ALERTS }}
+      PRODUCTION_CUTOVER_APPROVED: ${{ vars.PRODUCTION_CUTOVER_APPROVED }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate settings without printing values
+        run: |
+          python3 .github/scripts/production-settings.py "$RUNNER_TEMP/production.parameters.json"
+          az bicep build --file infra/production.bicep --stdout > /dev/null
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_INFRA_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify isolated production resource group
+        run: bash .github/scripts/production-target.sh
+      - name: Require an existing verified copy before managing the database
+        if: env.PRODUCTION_DATABASE_VERIFIED == 'true'
+        run: bash .github/scripts/production-target.sh database
+      - name: Preview resource changes privately
+        run: |
+          set -euo pipefail
+          umask 077
+          az deployment group what-if --resource-group "$RESOURCE_GROUP" --template-file infra/production.bicep --parameters @"$RUNNER_TEMP/production.parameters.json" --result-format ResourceIdOnly --no-pretty-print --output json > "$RUNNER_TEMP/production.whatif.json"
+          python3 - <<'PYTHON'
+          import collections, json, os
+          from pathlib import Path
+          changes = json.loads(Path(os.environ['RUNNER_TEMP'], 'production.whatif.json').read_text()).get('changes', [])
+          counts = collections.Counter(change['changeType'] for change in changes)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+              output.write('Production resource change counts (identifiers and values omitted):\n')
+              for kind, count in sorted(counts.items()):
+                  output.write(f'- {kind}: {count}\n')
+          if counts['Delete']:
+              raise SystemExit('Deletion requires a separately reviewed recovery plan.')
+          PYTHON
+      - name: Apply approved production infrastructure
+        if: inputs.apply
+        run: |
+          set -euo pipefail
+          [ "$COST_APPROVED" = 'true' ] || { echo 'Approve the cost and cutover plan before applying.' >&2; exit 1; }
+          az deployment group create --resource-group "$RESOURCE_GROUP" --name "production-${GITHUB_RUN_ID}" --template-file infra/production.bicep --parameters @"$RUNNER_TEMP/production.parameters.json" --output none
+      - name: Remove transient private configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/production.parameters.json" "$RUNNER_TEMP/production.whatif.json"

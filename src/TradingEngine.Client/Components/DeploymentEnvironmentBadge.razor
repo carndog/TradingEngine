@@ -1,0 +1,28 @@
+@using TradingEngine.Contracts.Diagnostics
+@inject HttpClient Http
+
+<span class="te-badge" role="status">Environment: @_environment</span>
+
+@code {
+    private string _environment = "Unknown";
+
+    protected override async Task OnInitializedAsync()
+    {
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+        try
+        {
+            VersionResponse? version = await Http.GetFromJsonAsync<VersionResponse>("version", timeout.Token);
+            _environment = version?.DeploymentEnvironment switch
+            {
+                "Production" => "Production",
+                "Development" => "Development",
+                _ => "Unknown"
+            };
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or OperationCanceledException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            _environment = "Unavailable";
+        }
+    }
+}

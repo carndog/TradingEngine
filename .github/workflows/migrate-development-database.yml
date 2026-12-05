@@ -9,7 +9,7 @@ permissions:
 jobs:
   migrate:
     name: Apply EF Core migrations
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && vars.DEPLOYMENT_HOLD != 'true'
     runs-on: ubuntu-latest
     environment: development-database-migration
     permissions:

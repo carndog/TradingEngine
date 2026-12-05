@@ -136,6 +136,7 @@ module appService 'modules/app-service.bicep' = {
     location: location
     appServiceSkuName: appServiceSkuName
     appServicePlanFreeOfferExpirationTime: appServicePlanFreeOfferExpirationTime
+    deploymentEnvironment: environmentName == 'dev' ? 'dev' : 'unknown'
     tradingEngineConnectionString: tradingEngineConnectionString
     databaseProbeKey: databaseProbeKey
     configureEntraAuth: configureEntraAuth

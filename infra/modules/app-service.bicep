@@ -11,7 +11,11 @@ param location string
 param appServiceSkuName string
 
 @description('Expiry of the subscription-assigned temporary App Service Plan free offer, preserved so deployments do not remove it.')
-param appServicePlanFreeOfferExpirationTime string
+param appServicePlanFreeOfferExpirationTime string = ''
+
+@description('Operator-facing deployment label, independent of the ASP.NET runtime environment.')
+@allowed(['dev', 'prod', 'unknown'])
+param deploymentEnvironment string = 'unknown'
 
 @description('Passwordless Azure SQL connection string exposed as the ConnectionStrings__TradingEngine app setting. Empty means no database is configured.')
 param tradingEngineConnectionString string = ''
@@ -199,7 +203,9 @@ resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
   }
   properties: {
     reserved: true
-    freeOfferExpirationTime: appServicePlanFreeOfferExpirationTime
+    ...(empty(appServicePlanFreeOfferExpirationTime) ? {} : {
+      freeOfferExpirationTime: appServicePlanFreeOfferExpirationTime
+    })
   }
 }
 
@@ -242,6 +248,7 @@ resource webAppAppSettings 'Microsoft.Web/sites/config@2023-12-01' = if (!empty(
   parent: webApp
   name: 'appsettings'
   properties: union(
+    { Deployment__Environment: deploymentEnvironment },
     { Notifications__AssetEmailCooldownJson: empty(assetEmailCooldown) ? '' : string(assetEmailCooldown) },
     weeklyReportAppSettings,
     weeklyReportRecipientSettings,
