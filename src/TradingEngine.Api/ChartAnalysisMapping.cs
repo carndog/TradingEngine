@@ -79,7 +79,14 @@ internal static class ChartAnalysisMapping
             return conditions.Error;
         }
 
-        return ChartZone.Create(id.Value, zone.Lower, zone.Level, zone.Upper, conditions.Value);
+        Result<ChartZone> result = ChartZone.Create(id.Value, zone.Lower, zone.Level, zone.Upper, conditions.Value);
+        if (result.IsFailure && result.Error == ChartAnalysisErrors.ZoneInvalidBoundaryOrder)
+        {
+            return Error.Validation(result.Error.Code, FormattableString.Invariant(
+                $"Check {kind} zone '{id.Value.Value}'. Lower ({zone.Lower}), Level ({zone.Level}) and Upper ({zone.Upper}) must be in strictly increasing order."));
+        }
+
+        return result;
     }
 
     private static Result<ChartCondition[]> MapConditions(string zoneId, IReadOnlyList<ChartConditionDto>? conditions)

@@ -108,6 +108,12 @@ public sealed class DraftEditorPageTests
         cut.WaitForAssertion(() => Assert.That(cut.FindAll("input[aria-label='Enable resistance entry alert']"),
             Has.Count.EqualTo(1)));
 
+        cut.FindAll("input[aria-label='Lower bound']")[0].Input("101");
+        int requestsBefore = handler.RequestCount;
+        await cut.InvokeAsync(() => cut.FindAll("button").Single(button => button.TextContent == "Save draft").Click());
+        Assert.That(handler.RequestCount, Is.EqualTo(requestsBefore));
+        Assert.That(cut.Find(".te-zone-errors p").TextContent, Does.Contain("Lower (101) must be less than Level (100)"));
+        cut.FindAll("input[aria-label='Lower bound']")[0].Input("95");
         await cut.InvokeAsync(() => cut.Find("input[aria-label='Enable resistance entry alert']").Change(true));
         await cut.InvokeAsync(() => cut.FindAll("button").Single(button => button.TextContent == "Save draft").Click());
 

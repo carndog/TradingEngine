@@ -77,7 +77,7 @@
             }
         </div>
     </div>
-    <DefinitionEditor Model="@_definition" OnChanged="OnDefinitionChanged" />
+    <DefinitionEditor @key="_definition" @ref="_editor" Model="@_definition" OnChanged="OnDefinitionChanged" />
 </div>
 
 <ErrorNotice Error="@_error">
@@ -97,6 +97,7 @@
 <DirtyGuard IsDirty="@(() => Dirty)" />
 
 @code {
+    private DefinitionEditor _editor = null!;
     private DefinitionEditModel _definition = DefinitionEditModel.Empty();
     private DefinitionEditModel _definitionBaseline = DefinitionEditModel.Empty();
     private ApiError? _error;
@@ -176,8 +177,13 @@
             return;
         }
 
-        _busy = true;
         _error = null;
+        if (_editor.ValidateBounds() is false)
+        {
+            return;
+        }
+
+        _busy = true;
 
         MonitoringRuleDefinitionDto definition = _definition.ToDto();
         RegisterWatchedInstrumentRequest request = new(
@@ -208,7 +214,7 @@
         }
         else
         {
-            _error = result.Error;
+            _error = _editor.MapBoundaryError(result.Error);
         }
     }
 

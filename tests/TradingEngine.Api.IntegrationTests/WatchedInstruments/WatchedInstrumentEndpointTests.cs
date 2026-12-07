@@ -303,6 +303,8 @@ public sealed class WatchedInstrumentEndpointTests
             Assert.That(
                 ProblemCode(problem),
                 Is.EqualTo("chart_analysis.zone_invalid_boundary_order"));
+            Assert.That(problem!.Detail, Does.Contain("support zone 'support-a'"));
+            Assert.That(problem.Detail, Does.Contain("Lower (105), Level (100) and Upper (95)"));
             Assert.That(_store.AddedRegistration, Is.Null);
         });
     }

@@ -1,4 +1,30 @@
+@inject IJSRuntime JS
+
 <div class="te-body">
+    @if (_submitted)
+    {
+        ZoneBoundaryError[] errors = BoundaryErrors().ToArray();
+        @if (errors.Length > 0)
+        {
+            <div class="te-alert te-error" role="alert">
+                <strong>Check the following zone prices before saving.</strong>
+                <ul>
+                    @foreach (ZoneBoundaryError error in errors)
+                    {
+                        <li>
+                            @(error.ZoneLabel):
+                            <a href="#@error.Zone.FieldId(error.FirstField)" @onclick:preventDefault
+                               @onclick="() => FocusAsync(error.Zone.FieldId(error.FirstField))">@error.FirstField</a>
+                            and
+                            <a href="#@error.Zone.FieldId(error.SecondField)" @onclick:preventDefault
+                               @onclick="() => FocusAsync(error.Zone.FieldId(error.SecondField))">@error.SecondField</a>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+    }
+
     <div>
         <span class="te-zone-head">Price scale</span>
         <p class="te-note">Decimal precision applied to every zone boundary (0–8).</p>
@@ -16,9 +42,11 @@
             <button type="button" @onclick="AddSupport">+ Add support zone</button>
         </div>
         <p class="te-note">Each support zone requires a buy-zone and a support-loss condition.</p>
-        @foreach (ZoneEditModel zone in Model.SupportZones)
+        @for (int index = 0; index < Model.SupportZones.Count; index++)
         {
-            <ZoneEditor Zone="@zone" OnChanged="NotifyChanged" OnRemove="() => RemoveSupport(zone)" />
+            ZoneEditModel zone = Model.SupportZones[index];
+            <ZoneEditor @key="zone" Zone="@zone" Position="@(index + 1)" ShowAll="@_submitted"
+                        OnChanged="NotifyChanged" OnRemove="() => RemoveSupport(zone)" />
         }
     </div>
 
@@ -28,9 +56,11 @@
             <button type="button" @onclick="AddResistance">+ Add resistance zone</button>
         </div>
         <p class="te-note">Each resistance zone requires a breakout condition. Resistance entry alerts are optional per zone.</p>
-        @foreach (ZoneEditModel zone in Model.ResistanceZones)
+        @for (int index = 0; index < Model.ResistanceZones.Count; index++)
         {
-            <ZoneEditor Zone="@zone" OnChanged="NotifyChanged" OnRemove="() => RemoveResistance(zone)" />
+            ZoneEditModel zone = Model.ResistanceZones[index];
+            <ZoneEditor @key="zone" Zone="@zone" Position="@(index + 1)" ShowAll="@_submitted"
+                        OnChanged="NotifyChanged" OnRemove="() => RemoveResistance(zone)" />
         }
     </div>
 </div>
@@ -41,6 +71,48 @@
 
     [Parameter]
     public EventCallback OnChanged { get; set; }
+
+    private bool _submitted;
+    private string? _focusField;
+
+    private IEnumerable<ZoneBoundaryError> BoundaryErrors() =>
+        Model.SupportZones.SelectMany((zone, index) => zone.BoundaryErrors(index + 1))
+            .Concat(Model.ResistanceZones.SelectMany((zone, index) => zone.BoundaryErrors(index + 1)));
+
+    public bool ValidateBounds()
+    {
+        ZoneBoundaryError? first = BoundaryErrors().FirstOrDefault();
+        if (first is null)
+        {
+            return true;
+        }
+
+        _submitted = true;
+        _focusField = first.Zone.FieldId(first.FirstField);
+        StateHasChanged();
+        return false;
+    }
+
+    public ApiError? MapBoundaryError(ApiError? error)
+    {
+        if (error?.Code == "chart_analysis.zone_invalid_boundary_order" && ValidateBounds() is false)
+        {
+            return null;
+        }
+
+        return error;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusField is string id)
+        {
+            _focusField = null;
+            await FocusAsync(id);
+        }
+    }
+
+    private async Task FocusAsync(string id) => await JS.InvokeVoidAsync("teFocus", $"#{id}");
 
     private async Task AddSupport()
     {

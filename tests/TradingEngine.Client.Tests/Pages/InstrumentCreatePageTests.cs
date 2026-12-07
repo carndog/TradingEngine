@@ -42,6 +42,14 @@ public sealed class InstrumentCreatePageTests
         cut.Find("input[aria-label='Upper bound']").Input("130");
         cut.Find("input[aria-label='breakout action identifier']").Input("publish-signal");
         cut.Find("input[aria-label='Enable resistance entry alert']").Change(true);
+        cut.Find("input[aria-label='Level']").Input("131");
+        int requestsBefore = handler.RequestCount;
+        await cut.InvokeAsync(() => cut.FindAll("button")
+            .Single(button => button.TextContent.Trim() == "Register instrument").Click());
+        Assert.That(handler.RequestCount, Is.EqualTo(requestsBefore));
+        Assert.That(cut.Find(".te-zone-errors p").TextContent,
+            Is.EqualTo("Resistance zone resistance-a: Level (131) must be less than Upper (130)."));
+        cut.Find("input[aria-label='Level']").Input("125");
 
         await cut.InvokeAsync(() => cut.FindAll("button")
             .Single(button => button.TextContent.Trim() == "Register instrument").Click());

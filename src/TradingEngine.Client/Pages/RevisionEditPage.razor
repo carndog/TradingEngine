@@ -47,7 +47,7 @@ else
                 }
             </div>
         </div>
-        <DefinitionEditor Model="@_definition" OnChanged="OnDefinitionChanged" />
+        <DefinitionEditor @key="_definition" @ref="_editor" Model="@_definition" OnChanged="OnDefinitionChanged" />
     </div>
 
     <section class="te-detail-card" aria-label="Revision options">
@@ -106,6 +106,7 @@ else
 <DirtyGuard IsDirty="@(() => Dirty)" />
 
 @code {
+    private DefinitionEditor _editor = null!;
     private DefinitionEditModel _definition = DefinitionEditModel.Empty();
     private DefinitionEditModel _definitionBaseline = DefinitionEditModel.Empty();
     private MonitoringRuleRevisionDto? _revision;
@@ -236,8 +237,13 @@ else
 
     private async Task SaveAsync()
     {
-        _busy = true;
         _saveError = null;
+        if (_editor.ValidateBounds() is false)
+        {
+            return;
+        }
+
+        _busy = true;
         _conflict.Take();
 
         ApiResult<MonitoringRuleTimelineResponse>? result = null;
@@ -274,7 +280,7 @@ else
         }
         else
         {
-            _saveError = result.Error;
+            _saveError = _editor.MapBoundaryError(result.Error);
         }
     }
 
