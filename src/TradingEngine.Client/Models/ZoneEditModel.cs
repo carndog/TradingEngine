@@ -10,6 +10,27 @@ public sealed class ZoneEditModel
         Conditions = conditions;
     }
 
+    private readonly string _fieldPrefix = $"zone-{Guid.NewGuid():N}";
+
+    public string FieldId(string field) => $"{_fieldPrefix}-{field}";
+
+    public IEnumerable<ZoneBoundaryError> BoundaryErrors(int position)
+    {
+        string kind = Kind == "support" ? "Support" : "Resistance";
+        string label = string.IsNullOrWhiteSpace(Id) ? $"{kind} zone {position}" : $"{kind} zone {Id.Trim()}";
+        if (Lower >= Level)
+        {
+            yield return new ZoneBoundaryError(this, label, nameof(Lower), nameof(Level),
+                FormattableString.Invariant($"Lower ({Lower}) must be less than Level ({Level})."));
+        }
+
+        if (Level >= Upper)
+        {
+            yield return new ZoneBoundaryError(this, label, nameof(Level), nameof(Upper),
+                FormattableString.Invariant($"Level ({Level}) must be less than Upper ({Upper})."));
+        }
+    }
+
     public string Kind { get; }
 
     public string Id { get; set; } = string.Empty;

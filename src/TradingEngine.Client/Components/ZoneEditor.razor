@@ -1,26 +1,51 @@
+@{
+    ZoneBoundaryError[] errors = Zone.BoundaryErrors(Position)
+        .Where(error => ShowAll || _touched.Contains(error.FirstField) || _touched.Contains(error.SecondField))
+        .ToArray();
+}
 <section class="te-section" aria-label="@(Zone.Kind == "support" ? "Support" : "Resistance") zone">
     <div class="te-row">
         <span class="te-zone-head">@(Zone.Kind == "support" ? "Support" : "Resistance") zone</span>
         <span class="te-tag">Conditions @Zone.Conditions.Count</span>
     </div>
-    <div class="te-fields">
+    <div class="te-fields te-two">
         <label>
             Identifier
             <input @bind="Zone.Id" @bind:event="oninput" @bind:after="NotifyChanged"
                    placeholder="e.g. support-a" aria-label="Zone identifier" maxlength="64">
         </label>
+    </div>
+    <div class="te-fields te-zone-prices">
         <label>
             Lower
-            <input type="number" step="any" @bind="Zone.Lower" @bind:event="oninput" @bind:after="NotifyChanged" aria-label="Lower bound">
+            <input id="@Zone.FieldId(nameof(Zone.Lower))" type="number" step="any" aria-label="Lower bound"
+                   @bind="Zone.Lower" @bind:event="oninput" @bind:after="() => PriceChanged(nameof(Zone.Lower))"
+                   @onblur="() => _touched.Add(nameof(Zone.Lower))"
+                   aria-invalid="@(errors.Any(error => error.Includes(nameof(Zone.Lower))) ? "true" : null)"
+                   aria-describedby="@DescriptionIds(errors, nameof(Zone.Lower))">
         </label>
         <label>
             Level
-            <input type="number" step="any" @bind="Zone.Level" @bind:event="oninput" @bind:after="NotifyChanged" aria-label="Level">
+            <input id="@Zone.FieldId(nameof(Zone.Level))" type="number" step="any" aria-label="Level"
+                   @bind="Zone.Level" @bind:event="oninput" @bind:after="() => PriceChanged(nameof(Zone.Level))"
+                   @onblur="() => _touched.Add(nameof(Zone.Level))"
+                   aria-invalid="@(errors.Any(error => error.Includes(nameof(Zone.Level))) ? "true" : null)"
+                   aria-describedby="@DescriptionIds(errors, nameof(Zone.Level))">
         </label>
         <label>
             Upper
-            <input type="number" step="any" @bind="Zone.Upper" @bind:event="oninput" @bind:after="NotifyChanged" aria-label="Upper bound">
+            <input id="@Zone.FieldId(nameof(Zone.Upper))" type="number" step="any" aria-label="Upper bound"
+                   @bind="Zone.Upper" @bind:event="oninput" @bind:after="() => PriceChanged(nameof(Zone.Upper))"
+                   @onblur="() => _touched.Add(nameof(Zone.Upper))"
+                   aria-invalid="@(errors.Any(error => error.Includes(nameof(Zone.Upper))) ? "true" : null)"
+                   aria-describedby="@DescriptionIds(errors, nameof(Zone.Upper))">
         </label>
+    </div>
+    <div class="te-zone-errors" aria-live="polite">
+        @foreach (ZoneBoundaryError error in errors)
+        {
+            <p id="@error.MessageId">@(error.ZoneLabel): @error.Comparison</p>
+        }
     </div>
     @if (Zone.Kind == "resistance")
     {
@@ -49,6 +74,14 @@
 </section>
 
 @code {
+    private readonly HashSet<string> _touched = [];
+
+    [Parameter, EditorRequired]
+    public int Position { get; set; }
+
+    [Parameter]
+    public bool ShowAll { get; set; }
+
     [Parameter, EditorRequired]
     public ZoneEditModel Zone { get; set; } = null!;
 
@@ -57,6 +90,18 @@
 
     [Parameter]
     public EventCallback OnChanged { get; set; }
+
+    private static string? DescriptionIds(ZoneBoundaryError[] errors, string field)
+    {
+        string ids = string.Join(" ", errors.Where(error => error.Includes(field)).Select(error => error.MessageId));
+        return ids.Length == 0 ? null : ids;
+    }
+
+    private Task PriceChanged(string field)
+    {
+        _touched.Add(field);
+        return NotifyChanged();
+    }
 
     private Task NotifyChanged()
     {

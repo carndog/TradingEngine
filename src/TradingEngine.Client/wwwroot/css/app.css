@@ -543,6 +543,19 @@ a {
     gap: 12px;
 }
 
+.te-zone-prices input[aria-invalid="true"] {
+    border: 2px solid var(--te-error);
+}
+
+.te-zone-prices {
+    margin: 0;
+}
+
+.te-zone-errors p {
+    margin: 0;
+    color: var(--te-error);
+}
+
 .te-zone-head {
     font-weight: 600;
 }

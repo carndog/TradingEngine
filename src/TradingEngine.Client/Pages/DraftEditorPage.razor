@@ -46,7 +46,7 @@ else
                 }
             </div>
         </div>
-        <DefinitionEditor Model="@_definition" OnChanged="OnDefinitionChanged" />
+        <DefinitionEditor @key="_definition" @ref="_editor" Model="@_definition" OnChanged="OnDefinitionChanged" />
     </div>
 
     <section class="te-detail-card" aria-label="Draft options">
@@ -160,6 +160,7 @@ else
 @code {
     private const string ProposedStartPastCode = "draft.proposed_start_past";
 
+    private DefinitionEditor _editor = null!;
     private DefinitionEditModel _definition = DefinitionEditModel.Empty();
     private DefinitionEditModel _definitionBaseline = DefinitionEditModel.Empty();
     private MonitoringRuleRevisionDto? _draft;
@@ -817,7 +818,7 @@ else
         }
         else
         {
-            _saveError = result.Error;
+            _saveError = _editor.MapBoundaryError(result.Error);
         }
 
         return false;
@@ -825,9 +826,14 @@ else
 
     private async Task SaveAsync()
     {
-        _busy = true;
         _notice = null;
         _saveError = null;
+        if (_editor.ValidateBounds() is false)
+        {
+            return;
+        }
+
+        _busy = true;
         ApiResult<MonitoringRuleTimelineResponse> result;
         try
         {
@@ -867,6 +873,11 @@ else
 
             if (Dirty)
             {
+                if (_editor.ValidateBounds() is false)
+                {
+                    return;
+                }
+
                 ApiResult<MonitoringRuleTimelineResponse> saved = await SaveCoreAsync();
                 if (await HandleMutationAsync(saved) is false)
                 {
