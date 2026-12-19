@@ -81,6 +81,7 @@ internal static class TelemetryServiceCollectionExtensions
         services
             .AddOpenTelemetry()
             .ConfigureResource(resource => ConfigureResource(resource, identity, environmentName))
+            .WithLogging(logging => logging.AddProcessor(new AzureMonitorLogTraceFlagsProcessor()))
             .UseAzureMonitor(options =>
             {
                 options.ConnectionString = connectionString;
