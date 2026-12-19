@@ -21,7 +21,7 @@ public sealed class SignalQuoteLookupMigrationTests
         Instant secondSlot = firstSlot.Plus(Duration.FromMinutes(15));
         Instant providerAt = firstSlot.Minus(Duration.FromMinutes(1));
         await using TradingEngineDbContext context = database.CreateContext();
-        await context.Database.ExecuteSqlInterpolatedAsync($"""
+        await context.Database.ExecuteSqlAsync($"""
             INSERT INTO NotificationIntentMatches
                 (Id, NotificationIntentId, ZoneId, Condition, ActionId, Lower, Level, Upper, PreviousPrice, CurrentPrice)
             VALUES ({signalId}, {intent.Id}, N'synthetic-zone', N'BuyZone', N'notify', 95, 100, 105, 106, 103)
@@ -51,7 +51,7 @@ public sealed class SignalQuoteLookupMigrationTests
         DateTime at = slot.ToDateTimeUtc();
         DateTime? providerTime = providerAt?.ToDateTimeUtc();
         Guid invocationId = Guid.NewGuid();
-        return context.Database.ExecuteSqlInterpolatedAsync($"""
+        return context.Database.ExecuteSqlAsync($"""
             INSERT INTO PriceObservations
                 (Id, WatchedInstrumentId, ScheduledFor, Provider, ProviderInstrumentId,
                  Bid, Ask, QuoteCurrency, ProviderObservedAt, RetrievedAt, Timeliness, InvocationId)

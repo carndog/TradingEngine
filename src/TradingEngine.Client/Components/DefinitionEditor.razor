@@ -112,7 +112,7 @@
         }
     }
 
-    private async Task FocusAsync(string id) => await JS.InvokeVoidAsync("teFocus", $"#{id}");
+    private async Task FocusAsync(string id) => await JS.TryUpdateUiAsync("teFocus", $"#{id}");
 
     private async Task AddSupport()
     {

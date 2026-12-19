@@ -36,7 +36,7 @@ jobs:
       - name: Report synthetic batching evidence
         if: always()
         run: |
-          for evidence in tests/TradingEngine.Infrastructure.IntegrationTests/bin/Release/net10.0/batch-sql-evidence-*.json; do
+          for evidence in tests/TradingEngine.Infrastructure.IntegrationTests/bin/Release/net11.0/batch-sql-evidence-*.json; do
             if [ -f "$evidence" ]; then
               cat "$evidence"
             fi
@@ -103,7 +103,15 @@ jobs:
         run: |
           set -euo pipefail
           case "$WEBAPP_NAME" in app-tradingengine-dev-*) ;; *) echo 'Invalid development target.' >&2; exit 1 ;; esac
-          az webapp show --resource-group rg-tradingengine-dev --name "$WEBAPP_NAME" --query id -o none
+          for attempt in {1..30}; do
+            runtime=$(az webapp config show --resource-group rg-tradingengine-dev --name "$WEBAPP_NAME" --query linuxFxVersion -o tsv)
+            case "${runtime,,}" in 'dotnet|11'|'dotnetcore|11.0') break ;; esac
+            if [ "$attempt" = 30 ]; then
+              echo "::error::Development requires the .NET 11 runtime. Check the infrastructure deployment."
+              exit 1
+            fi
+            sleep 10
+          done
           az webapp deploy --resource-group rg-tradingengine-dev --name "$WEBAPP_NAME" --src-path ./deploy/api.zip --type zip --async false --track-status true --timeout 900000 --output none
 
       - name: Verify health endpoint

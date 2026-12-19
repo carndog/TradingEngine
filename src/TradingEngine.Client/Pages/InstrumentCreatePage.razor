@@ -157,7 +157,7 @@
     {
         if (firstRender)
         {
-            await JS.InvokeVoidAsync("teFocus", "h2");
+            await JS.TryUpdateUiAsync("teFocus", "h2");
         }
     }
 

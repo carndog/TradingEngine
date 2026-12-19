@@ -281,7 +281,7 @@ else
         if (_headingFocusPending && _loading is false && _fatal is null)
         {
             _headingFocusPending = false;
-            await JS.InvokeVoidAsync("teFocus", "h2");
+            await JS.TryUpdateUiAsync("teFocus", "h2");
         }
     }
 
@@ -475,16 +475,13 @@ else
 
     private void OnPendingInputChanged()
     {
-        StateHasChanged();
     }
 
     private async Task<bool> ConfirmDiscardPendingInputAsync()
     {
         if (_pending?.HasInput == true)
         {
-            return await JS.InvokeAsync<bool>(
-                "confirm",
-                "Discard the times you entered for the current action?");
+            return await JS.ConfirmAsync("Discard the times you entered for the current action?");
         }
 
         return true;
@@ -494,9 +491,7 @@ else
     {
         if (_pending?.HasInput == true)
         {
-            bool confirmed = await JS.InvokeAsync<bool>(
-                "confirm",
-                "Discard the times you entered for this action?");
+            bool confirmed = await JS.ConfirmAsync("Discard the times you entered for this action?");
             if (confirmed is false)
             {
                 return;

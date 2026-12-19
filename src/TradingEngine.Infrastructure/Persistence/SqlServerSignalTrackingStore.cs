@@ -27,7 +27,7 @@ public sealed class SqlServerSignalTrackingStore(TradingEngineDbContext context)
         PersistedInstant.Require(at, nameof(at));
         await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
         NotificationIntentMatchRow? signal = await context.NotificationIntentMatches
-            .FromSqlInterpolated($"SELECT * FROM NotificationIntentMatches WITH (UPDLOCK, HOLDLOCK) WHERE Id = {signalId}")
+            .FromSql($"SELECT * FROM NotificationIntentMatches WITH (UPDLOCK, HOLDLOCK) WHERE Id = {signalId}")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (signal is null)
         {

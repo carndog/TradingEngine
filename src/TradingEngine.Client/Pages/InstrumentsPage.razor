@@ -323,7 +323,7 @@ else if (_result is not null)
     {
         if (PageItems.Count > 0)
         {
-            await JS.InvokeVoidAsync(
+            await JS.TryUpdateUiAsync(
                 "teSetIndeterminate",
                 _headerCheckbox,
                 SomePageRowsSelected && AllPageRowsSelected is false);
@@ -332,7 +332,7 @@ else if (_result is not null)
         if (_focusPending && _focusId is not null)
         {
             _focusPending = false;
-            await JS.InvokeVoidAsync("teFocus", $"[data-record='{_focusId}']");
+            await JS.TryUpdateUiAsync("teFocus", $"[data-record='{_focusId}']");
             _focusId = null;
         }
 
