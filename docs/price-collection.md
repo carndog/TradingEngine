@@ -176,12 +176,14 @@ Session definition shape:
 
 ## Azure development setup
 
+Development runs as a manual test environment. The development parameter file sets `suspendBackgroundWorkers` to `true`. This disables automatic collection, recommendations and email dispatch. It also omits the weekly deployment identity so the scheduler cannot poll or update schedules. Interactive pages and saved history remain available. Application deployments preserve the current App Service settings. Infrastructure deployments reapply these defaults.
+
 **Host:** the timer runs in the same `TradingEngine.Api` App Service (`app-tradingengine-dev-*`, B1 plan, `DOTNETCORE|10.0`, `alwaysOn` enabled — required for the `BackgroundService` to keep ticking).
 
 **Enable:**
 
 1. Configure the deployment secrets below (they keep the private settings in place across redeployments).
-2. Set `enablePriceCollection = true` in `infra/environments/dev.bicepparam`, or deploy with `--parameters enablePriceCollection=true`. The module emits the `PriceCollection__Enabled=true` app setting.
+2. For an isolated collection test, check the recommendation, notification and weekly report settings first. Set `suspendBackgroundWorkers = false` and `enablePriceCollection = true` together. Restore the development defaults after the test.
 3. Confirm monitored instruments are `MonitoringState = 'Monitored'` with a `SamplingIntervalSeconds` cadence.
 
 ### Deployment-time settings
