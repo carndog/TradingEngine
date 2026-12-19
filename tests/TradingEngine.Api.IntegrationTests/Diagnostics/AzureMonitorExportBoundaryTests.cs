@@ -17,6 +17,7 @@ public sealed class AzureMonitorExportBoundaryTests
     private const string SyntheticDelimitedCredential = "synthetic;delimited;credential;9c4e";
     private const string SyntheticXmlValue = "synthetic-private-rule-value";
     private const string CorrelationProbeMessage = "Correlation export probe.";
+    private const string UnsampledProbeMessage = "Unsampled export probe.";
     private const string ExceptionProbeMessage = "Diagnostics exception probe.";
     private const string SchemaProbeMessage = "Persisted chart-analysis definition rejected.";
     private const string OriginalTypeProperty = "exception.original_type";
@@ -54,6 +55,7 @@ public sealed class AzureMonitorExportBoundaryTests
             .GetRequiredService<ILogger<AzureMonitorExportBoundaryTests>>();
 
         EmitCorrelatedLog(logger);
+        EmitUnsampledLog(logger);
         logger.LogError("Probe credential {Token}", SyntheticCredential);
         logger.LogError($"connection failed: password=\"{SyntheticCredential}\"");
         logger.LogError($"connection failed: password=\"{SyntheticSpacedCredential}\" host=db.example.test");
@@ -116,6 +118,12 @@ public sealed class AzureMonitorExportBoundaryTests
     }
 
     [Test]
+    public void Export_WhenLogEmittedWithinUnsampledActivity_OmitsLog()
+    {
+        Assert.That(_exportedItems.Any(item => Message(item) == UnsampledProbeMessage), Is.False);
+    }
+
+    [Test]
     public void Export_WhenSensitiveExceptionLogged_PreservesOriginalTypeAndFrames()
     {
         JsonElement item = _exportedItems.Single(candidate =>
@@ -174,6 +182,15 @@ public sealed class AzureMonitorExportBoundaryTests
         _correlationTraceId = activity.TraceId;
         logger.LogInformation(CorrelationProbeMessage);
         activity.Stop();
+    }
+
+    private static void EmitUnsampledLog(ILogger logger)
+    {
+        using Activity activity = new("export-unsampled-probe");
+        activity.SetIdFormat(ActivityIdFormat.W3C);
+        activity.Start();
+        activity.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+        logger.LogInformation(UnsampledProbeMessage);
     }
 
     private List<JsonElement> ParseExportedItems()
