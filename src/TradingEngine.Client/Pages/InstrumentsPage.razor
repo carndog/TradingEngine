@@ -107,6 +107,7 @@ else if (_result is not null)
                     <th>Quote currency</th>
                     <th>Monitoring</th>
                     <th class="te-right">Interval (s)</th>
+                    <th>History</th>
                 </tr>
             </thead>
             <tbody>
@@ -129,6 +130,11 @@ else if (_result is not null)
                         <td data-label="Quote currency">@item.QuoteCurrency</td>
                         <td data-label="Monitoring"><MonitoringBadge State="@item.MonitoringState" /></td>
                         <td data-label="Interval (s)" class="te-right">@item.SamplingIntervalSeconds</td>
+                        <td data-label="History">
+                            <a href="instruments/@(item.Id)?tab=prices"
+                               aria-label="Prices for @item.Symbol on @item.Exchange in @item.QuoteCurrency"
+                               @onclick="() => RememberInstrument(item.Id)">Prices</a>
+                        </td>
                     </tr>
                 }
             </tbody>
@@ -436,9 +442,14 @@ else if (_result is not null)
 
     private void OpenInstrument(Guid id)
     {
+        RememberInstrument(id);
+        Navigation.NavigateTo($"instruments/{id}");
+    }
+
+    private void RememberInstrument(Guid id)
+    {
         InvalidateSelection();
         ListState.SelectedId = id;
-        Navigation.NavigateTo($"instruments/{id}");
     }
 
     private void ToggleSelection(WatchedInstrumentSummaryDto item, bool selected)
