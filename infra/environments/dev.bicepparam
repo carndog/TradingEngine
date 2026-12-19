@@ -27,8 +27,7 @@ param configureEntraAuth = true
 param applicationInsightsRetentionDays = 30
 param logAnalyticsDailyDataCapGb = '0.1'
 
-// The hosted timer collects prices for monitored instruments using the private settings below.
-param enablePriceCollection = true
+param suspendBackgroundWorkers = true
 
 // The eToro market-data keys, the exchange/quote-currency maps and the exchange
 // session definitions are intentionally absent: they are supplied at deploy
@@ -44,12 +43,3 @@ param tags = {
   environment: 'dev'
   owner: 'jason'
 }
-
-// The saved-price recommendation evaluator, the notification dispatcher, the
-// ACS email connection settings and the pipeline failure alerts are
-// intentionally absent for now: they stay disabled until the issue-11 rollout,
-// when enableRecommendations, enableNotifications and
-// enablePipelineFailureAlerts are switched on and the ACS values are supplied
-// at deploy time from GitHub environment secrets (acsEmailConnectionString,
-// acsEmailSenderAddress and acsEmailRecipientAddresses), which must never be
-// committed to this repository.

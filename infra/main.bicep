@@ -54,6 +54,9 @@ param applicationInsightsRetentionDays int = 30
 @description('Daily ingestion cap in GB on the Log Analytics workspace, as a string to allow fractional values. A safeguard against ingestion spikes, not a cost bound: excess data above the cap is still billed and collection resumes at a workspace-specific reset hour.')
 param logAnalyticsDailyDataCapGb string = '0.1'
 
+@description('Keep collection, evaluation, notification delivery and weekly scheduling off even when their individual settings are supplied.')
+param suspendBackgroundWorkers bool = false
+
 @description('Enable the timer-triggered price collection hosted service inside the API. Disabled by default; enabling is a deliberate issue-9 decision and also requires exchange session app settings.')
 param enablePriceCollection bool = false
 
@@ -144,19 +147,19 @@ module appService 'modules/app-service.bicep' = {
     entraAuthAllowedPrincipalIds: entraAuthAllowedPrincipalIds
     easyAuthIdentityName: easyAuthIdentityName
     applicationInsightsConnectionString: monitoring.outputs.applicationInsightsConnectionString
-    priceCollectionEnabled: enablePriceCollection
+    priceCollectionEnabled: !suspendBackgroundWorkers && enablePriceCollection
     etoroMarketDataApiKey: etoroMarketDataApiKey
     etoroMarketDataUserKey: etoroMarketDataUserKey
     marketDataExchangeMap: marketDataExchangeMap
     marketDataQuoteCurrencyMap: marketDataQuoteCurrencyMap
     priceCollectionExchangeSessions: priceCollectionExchangeSessions
-    recommendationsEnabled: enableRecommendations
-    notificationsEnabled: enableNotifications
+    recommendationsEnabled: !suspendBackgroundWorkers && enableRecommendations
+    notificationsEnabled: !suspendBackgroundWorkers && enableNotifications
     assetEmailCooldown: assetEmailCooldown
     acsEmailConnectionString: acsEmailConnectionString
     acsEmailSenderAddress: acsEmailSenderAddress
     acsEmailRecipientAddresses: acsEmailRecipientAddresses
-    weeklyReportSettings: weeklyReportSettings
+    weeklyReportSettings: suspendBackgroundWorkers ? {} : weeklyReportSettings
     tags: tags
   }
   dependsOn: [
