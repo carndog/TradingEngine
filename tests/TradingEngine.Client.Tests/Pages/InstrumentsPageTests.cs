@@ -86,6 +86,44 @@ public sealed class InstrumentsPageTests
     }
 
     [Test]
+    public void PricesLink_MultipleRows_TargetsCorrectInstrumentForEachRow()
+    {
+        StubHttpMessageHandler handler = new();
+        using BunitContext ctx = CreateContext(handler);
+        IRenderedComponent<InstrumentsPage> cut = RenderPage(ctx, handler,
+            PageJson(1, 25, 2, Item(FirstId, "AAA", "tok-a"), Item(SecondId, "BBB", "tok-b")));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(cut.Find("a[aria-label='Prices for AAA on XTST in USD']").GetAttribute("href"),
+                Is.EqualTo($"instruments/{FirstId}?tab=prices"));
+            Assert.That(cut.Find("a[aria-label='Prices for BBB on XTST in USD']").GetAttribute("href"),
+                Is.EqualTo($"instruments/{SecondId}?tab=prices"));
+            Assert.That(handler.RequestCount, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void PricesLink_ClickedOnFilteredPage_PreservesReturnUrlAndSelectedInstrument()
+    {
+        const string listUrl = "instruments?q=XTST&page=2&pageSize=10";
+        StubHttpMessageHandler handler = new();
+        using BunitContext ctx = CreateContext(handler);
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo(listUrl);
+        InstrumentListState state = ctx.Services.GetRequiredService<InstrumentListState>();
+        IRenderedComponent<InstrumentsPage> cut = RenderPage(ctx, handler,
+            PageJson(2, 10, 12, Item(FirstId, "AAA", "tok-a"), Item(SecondId, "BBB", "tok-b")));
+
+        cut.Find("a[aria-label='Prices for BBB on XTST in USD']").Click();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.ListUrl, Is.EqualTo(listUrl));
+            Assert.That(state.SelectedId, Is.EqualTo(SecondId));
+        });
+    }
+
+    [Test]
     public async Task RowCheckbox_SelectingRow_ShowsSelectionStatus()
     {
         StubHttpMessageHandler handler = new();
