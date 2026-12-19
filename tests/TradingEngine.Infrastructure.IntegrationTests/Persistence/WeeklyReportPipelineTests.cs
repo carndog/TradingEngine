@@ -149,13 +149,13 @@ public sealed class WeeklyReportPipelineTests : IEmailSender
     public Task<EmailSendResult> SendAsync(RecommendationEmail email, Guid operationId, CancellationToken cancellationToken)
     {
         _sent.Add(email);
-        return Task.FromResult(new EmailSendResult(EmailSendOutcome.Accepted, operationId.ToString("D"), null));
+        return Task.FromResult<EmailSendResult>(new EmailAccepted(operationId.ToString("D")));
     }
 
     public Task<EmailOperationProbe> GetOperationStatusAsync(string operationId, CancellationToken cancellationToken)
     {
         _probes++;
-        return Task.FromResult(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        return Task.FromResult<EmailOperationProbe>(new EmailOperationSucceeded("Succeeded"));
     }
 
     private async Task<WeeklyReportRunResult> RunAsync(WeeklyReportOptions options, Instant now)

@@ -97,10 +97,8 @@ public sealed class RecommendationPipelinePersistenceTests
         RecordingEmailSender sender = new();
         DispatchRunResult dispatch = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         DispatchRunResult resolved = await RunDispatchAsync(sender);
 
         Guid firstIntentId = IntentIdFor(instrumentId, T0.Plus(Duration.FromMinutes(1)));
@@ -177,7 +175,7 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunDispatchAsync(sender);
         for (int index = 0; index < sender.Sends.Count; index++)
         {
-            sender.ProbeResults.Enqueue(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+            sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         }
 
         await RunDispatchAsync(sender);
@@ -223,7 +221,7 @@ public sealed class RecommendationPipelinePersistenceTests
         Instant firstAlert = T0 + Duration.FromMinutes(20);
         BatchTestClock clock = new() { Now = firstAlert };
         await RunDispatchAsync(sender, clock);
-        sender.ProbeResults.Enqueue(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         await RunDispatchAsync(sender, clock);
 
         Instant boundary = firstAlert + Duration.FromHours(2);
@@ -392,15 +390,15 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync(policy: policy);
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(new EmailSendResult(EmailSendOutcome.TerminalFailure, null, "synthetic"));
-        sender.SendResults.Enqueue(new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
+        sender.SendResults.Enqueue(new EmailTerminalFailure("synthetic"));
+        sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
         await RunDispatchAsync(sender);
 
         await AddObservationAsync(asset, T0.Plus(Duration.FromMinutes(5)), 110m);
         await AddObservationAsync(asset, T0.Plus(Duration.FromMinutes(6)), 102m);
         await AddObservationAsync(asset, T0.Plus(Duration.FromMinutes(7)), 90m);
         await RunEvaluationAsync(policy: policy);
-        sender.ProbeResults.Enqueue(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -450,7 +448,7 @@ public sealed class RecommendationPipelinePersistenceTests
         if (accepted)
         {
             await RunDispatchAsync(sender, clock);
-            sender.ProbeResults.Enqueue(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+            sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
             await RunDispatchAsync(sender, clock);
         }
 
@@ -497,7 +495,7 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync(policy: policy, clock: clock);
         RecordingEmailSender sender = new();
         await RunDispatchAsync(sender, clock);
-        sender.ProbeResults.Enqueue(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         await RunDispatchAsync(sender, clock);
 
         await AddObservationAsync(firstAsset, T0 + Duration.FromMinutes(20), 102m);
@@ -628,7 +626,7 @@ public sealed class RecommendationPipelinePersistenceTests
         await AddObservationAsync(instrumentId, T0.Plus(Duration.FromMinutes(1)), 102m);
         await RunEvaluationAsync(suppressRepeats: true);
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(new EmailSendResult(EmailSendOutcome.TerminalFailure, null, "synthetic"));
+        sender.SendResults.Enqueue(new EmailTerminalFailure("synthetic"));
         await RunDispatchAsync(sender);
 
         await AddObservationAsync(instrumentId, T0.Plus(Duration.FromMinutes(2)), 110m);
@@ -656,10 +654,8 @@ public sealed class RecommendationPipelinePersistenceTests
 
         RecordingEmailSender sender = new();
         await RunDispatchAsync(sender);
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         await RunDispatchAsync(sender);
 
         EvaluationRunResult replayedEvaluation = await RunEvaluationAsync();
@@ -705,10 +701,8 @@ public sealed class RecommendationPipelinePersistenceTests
 
         RecordingEmailSender sender = new();
         await RunDispatchAsync(sender);
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         await RunDispatchAsync(sender);
         await RunDispatchAsync(sender);
 
@@ -761,12 +755,10 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync();
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
+        sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
         DispatchRunResult first = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         DispatchRunResult second = await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -1001,8 +993,7 @@ public sealed class RecommendationPipelinePersistenceTests
             "WHERE WatchedInstrumentId = @id",
             ("@id", instrumentId));
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         DispatchRunResult recovered = await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -1027,8 +1018,7 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync();
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
+        sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
         await RunDispatchAsync(sender);
 
         Guid intentId = IntentIdFor(instrumentId, T0.Plus(Duration.FromMinutes(1)));
@@ -1067,20 +1057,14 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync();
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(
-            new EmailSendResult(
-                EmailSendOutcome.TransientFailure, null, "http_429"));
-        sender.SendResults.Enqueue(
-            new EmailSendResult(
-                EmailSendOutcome.TransientFailure, null, "http_429"));
-        sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
+        sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
+        sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
+        sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
         await RunDispatchAsync(sender);
         await RunDispatchAsync(sender);
         await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
+        sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
         DispatchRunResult limited = await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -1112,20 +1096,16 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync();
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
+        sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
         await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
+        sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
         DispatchRunResult running = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        sender.ProbeResults.Enqueue(new EmailOperationUnknown());
         DispatchRunResult lost = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         DispatchRunResult recovered = await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -1167,12 +1147,10 @@ public sealed class RecommendationPipelinePersistenceTests
         RecordingEmailSender sender = new();
         await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        sender.ProbeResults.Enqueue(new EmailOperationUnknown());
         DispatchRunResult lost = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         DispatchRunResult recovered = await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -1206,20 +1184,16 @@ public sealed class RecommendationPipelinePersistenceTests
         await RunEvaluationAsync();
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
+        sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
         await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        sender.ProbeResults.Enqueue(new EmailOperationUnknown());
         DispatchRunResult lostFirst = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        sender.ProbeResults.Enqueue(new EmailOperationUnknown());
         DispatchRunResult lostSecond = await RunDispatchAsync(sender);
 
-        sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         DispatchRunResult recovered = await RunDispatchAsync(sender);
 
         Assert.Multiple(() =>
@@ -1258,9 +1232,7 @@ public sealed class RecommendationPipelinePersistenceTests
         DispatchRunResult[] polls = new DispatchRunResult[3];
         for (int index = 0; index < 3; index++)
         {
-            sender.ProbeResults.Enqueue(
-                new EmailOperationProbe(
-                    EmailOperationStatus.InFlight, "Running", null));
+            sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
             polls[index] = await RunDispatchAsync(sender);
         }
 
@@ -1308,14 +1280,10 @@ public sealed class RecommendationPipelinePersistenceTests
         }
 
         RecordingEmailSender sender = new();
-        sender.SendResults.Enqueue(
-            new EmailSendResult(
-                EmailSendOutcome.TransientFailure, null, "http_429"));
+        sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
         for (int index = 0; index < 160; index++)
         {
-            sender.ProbeResults.Enqueue(
-                new EmailOperationProbe(
-                    EmailOperationStatus.InFlight, "Running", null));
+            sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
         }
 
         DispatchRunResult first = await RunDispatchAsync(sender);
@@ -1367,9 +1335,7 @@ public sealed class RecommendationPipelinePersistenceTests
         RecordingEmailSender workerA = new();
         for (int index = 0; index < 3; index++)
         {
-            workerA.SendResults.Enqueue(
-                new EmailSendResult(
-                    EmailSendOutcome.TransientFailure, null, "http_429"));
+            workerA.SendResults.Enqueue(new EmailTransientFailure("http_429"));
             await RunDispatchAsync(workerA);
         }
 
@@ -1848,10 +1814,7 @@ public sealed class RecommendationPipelinePersistenceTests
             Sends.Add((email, operationId));
             EmailSendResult result = SendResults.Count > 0
                 ? SendResults.Dequeue()
-                : new EmailSendResult(
-                    EmailSendOutcome.Accepted,
-                    operationId.ToString("D"),
-                    null);
+                : new EmailAccepted(operationId.ToString("D"));
 
             return Task.FromResult(result);
         }
@@ -1863,7 +1826,7 @@ public sealed class RecommendationPipelinePersistenceTests
             Probes.Add(operationId);
             EmailOperationProbe probe = ProbeResults.Count > 0
                 ? ProbeResults.Dequeue()
-                : new EmailOperationProbe(EmailOperationStatus.Unknown, null, null);
+                : new EmailOperationUnknown();
 
             return Task.FromResult(probe);
         }

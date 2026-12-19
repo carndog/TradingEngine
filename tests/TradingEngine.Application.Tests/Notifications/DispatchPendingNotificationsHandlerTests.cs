@@ -60,14 +60,76 @@ public sealed class DispatchPendingNotificationsHandlerTests
     }
 
     [Test]
+    public async Task HandleAsync_DefaultSendResult_RecordsAmbiguityAndProbesWithoutResending()
+    {
+        PendingNotification intent = Pending();
+        _store.Pending.Add(intent);
+        _sender.SendResults.Enqueue(default);
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
+        DispatchPendingNotificationsHandler handler = CreateHandler();
+
+        DispatchRunResult first = await handler.HandleAsync(new DispatchPendingNotifications(), CancellationToken.None);
+        DispatchRunResult second = await handler.HandleAsync(new DispatchPendingNotifications(), CancellationToken.None);
+
+        Assert.That(first.Items.Single().Outcome, Is.EqualTo(DispatchItemOutcome.Ambiguous));
+        Assert.That(_store.Recorded[0].Status, Is.EqualTo(NotificationStatus.Ambiguous));
+        Assert.That(_store.Recorded[0].AttemptOutcome, Is.EqualTo(NotificationAttemptOutcome.Ambiguous));
+        Assert.That(_store.Recorded[0].ErrorKind, Is.EqualTo("invalid_send_result"));
+        Assert.That(_store.Recorded[0].ProviderOperationId, Is.EqualTo(intent.IntentId.ToString("D")));
+        Assert.That(_sender.Probes.Single(), Is.EqualTo(intent.IntentId.ToString("D")));
+        Assert.That(_sender.Sends, Has.Count.EqualTo(1));
+        Assert.That(second.Items.Single().Outcome, Is.EqualTo(DispatchItemOutcome.Sent));
+    }
+
+    [TestCase(NotificationStatus.Submitted)]
+    [TestCase(NotificationStatus.Ambiguous)]
+    public async Task HandleAsync_DefaultProbe_PreservesAcknowledgementAndSendBudget(NotificationStatus status)
+    {
+        PendingNotification intent = Pending(status, attemptCount: 1);
+        _store.Pending.Add(intent);
+        _sender.ProbeResults.Enqueue(default);
+
+        DispatchRunResult result = await CreateHandler().HandleAsync(new DispatchPendingNotifications(), CancellationToken.None);
+
+        Assert.That(result.Items.Single().Outcome, Is.EqualTo(DispatchItemOutcome.Ambiguous));
+        Assert.That(_store.Recorded.Single().Status, Is.EqualTo(status));
+        Assert.That(_store.Recorded.Single().AttemptOutcome, Is.EqualTo(NotificationAttemptOutcome.Unresolved));
+        Assert.That(_store.Recorded.Single().ErrorKind, Is.EqualTo("invalid_probe_result"));
+        Assert.That(_store.Pending.Single().AttemptCount, Is.EqualTo(1));
+        Assert.That(_sender.Probes.Single(), Is.EqualTo(intent.IntentId.ToString("D")));
+        Assert.That(_sender.Sends, Is.Empty);
+    }
+
+    [Test]
+    public async Task HandleAsync_ProbeFailureThenRejection_RecordsBothAttemptsWithoutResend()
+    {
+        PendingNotification intent = Pending(NotificationStatus.Submitted, attemptCount: 1);
+        _store.Pending.Add(intent);
+        _sender.ProbeResults.Enqueue(new EmailProbeFailed("timeout"));
+        _sender.ProbeResults.Enqueue(new EmailOperationRejected("Failed", "provider_rejected"));
+        DispatchPendingNotificationsHandler handler = CreateHandler();
+
+        await handler.HandleAsync(new DispatchPendingNotifications(), CancellationToken.None);
+        DispatchRunResult result = await handler.HandleAsync(new DispatchPendingNotifications(), CancellationToken.None);
+
+        Assert.That(_store.Recorded[0].Status, Is.EqualTo(NotificationStatus.Submitted));
+        Assert.That(_store.Recorded[0].AttemptOutcome, Is.EqualTo(NotificationAttemptOutcome.Unresolved));
+        Assert.That(_store.Recorded[0].ErrorKind, Is.EqualTo("timeout"));
+        Assert.That(_store.Recorded[1].Status, Is.EqualTo(NotificationStatus.Failed));
+        Assert.That(_store.Recorded[1].AttemptOutcome, Is.EqualTo(NotificationAttemptOutcome.ResolvedRejected));
+        Assert.That(_store.Recorded[1].ErrorKind, Is.EqualTo("provider_rejected"));
+        Assert.That(_store.Recorded[1].ProviderStatus, Is.EqualTo("Failed"));
+        Assert.That(result.Items.Single().Outcome, Is.EqualTo(DispatchItemOutcome.Failed));
+        Assert.That(_sender.Sends, Is.Empty);
+    }
+
+    [Test]
     public async Task HandleAsync_WhenSendAmbiguousThenProbeSucceeds_ResolvesWithoutResend()
     {
         PendingNotification intent = Pending();
         _store.Pending.Add(intent);
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
 
         DispatchPendingNotificationsHandler handler = CreateHandler();
         DispatchRunResult first = await handler.HandleAsync(
@@ -114,8 +176,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         _store.ClaimOverrides[intent.IntentId] = new NotificationClaim(
             NotificationStatus.Ambiguous,
             intent.IntentId.ToString("D"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -144,8 +205,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         _store.ClaimOverrides[intent.IntentId] = new NotificationClaim(
             NotificationStatus.Ambiguous,
             "acs-foreign-operation");
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -171,14 +231,10 @@ public sealed class DispatchPendingNotificationsHandlerTests
     {
         PendingNotification intent = Pending();
         _store.Pending.Add(intent);
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
+        _sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
 
         DispatchPendingNotificationsHandler handler = CreateHandler();
         await handler.HandleAsync(
@@ -223,14 +279,10 @@ public sealed class DispatchPendingNotificationsHandlerTests
     {
         PendingNotification intent = Pending();
         _store.Pending.Add(intent);
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Ambiguous, null, "timeout"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.SendResults.Enqueue(new EmailAmbiguous("timeout"));
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
 
         await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -269,9 +321,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
     {
         PendingNotification intent = Pending();
         _store.Pending.Add(intent);
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(
-                EmailSendOutcome.TransientFailure, null, "http_429"));
+        _sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
 
         DispatchPendingNotificationsHandler handler = CreateHandler();
         await handler.HandleAsync(
@@ -298,8 +348,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
     {
         PendingNotification intent = Pending(NotificationStatus.Ambiguous);
         _store.Pending.Add(intent);
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -325,8 +374,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
     {
         PendingNotification intent = Pending(NotificationStatus.Submitted);
         _store.Pending.Add(intent);
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -355,8 +403,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         _store.ClaimOverrides[intent.IntentId] = new NotificationClaim(
             NotificationStatus.Submitted,
             intent.IntentId.ToString("D"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -382,12 +429,9 @@ public sealed class DispatchPendingNotificationsHandlerTests
     {
         PendingNotification intent = Pending();
         _store.Pending.Add(intent);
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.Accepted, null, null));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.SendResults.Enqueue(new EmailAccepted());
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
 
         DispatchPendingNotificationsHandler handler = CreateHandler();
         await handler.HandleAsync(
@@ -420,8 +464,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         _store.ClaimOverrides[intent.IntentId] = new NotificationClaim(
             NotificationStatus.Ambiguous,
             intent.IntentId.ToString("D"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Unknown, null, null));
+        _sender.ProbeResults.Enqueue(new EmailOperationUnknown());
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -443,8 +486,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
     public async Task HandleAsync_WhenSendTransientlyFails_StaysPendingForRetry()
     {
         _store.Pending.Add(Pending());
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.TransientFailure, null, "http_429"));
+        _sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -469,8 +511,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
     public async Task HandleAsync_WhenSendTerminallyFails_MarksFailed()
     {
         _store.Pending.Add(Pending());
-        _sender.SendResults.Enqueue(
-            new EmailSendResult(EmailSendOutcome.TerminalFailure, null, "http_400"));
+        _sender.SendResults.Enqueue(new EmailTerminalFailure("http_400"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -584,8 +625,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         _store.ClaimOverrides[intent.IntentId] = new NotificationClaim(
             NotificationStatus.Pending,
             operationId);
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -611,8 +651,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         _store.ClaimOverrides[intent.IntentId] = new NotificationClaim(
             NotificationStatus.Ambiguous,
             intent.IntentId.ToString("D"));
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -634,8 +673,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
             attemptCount: 3);
         _store.Pending.Add(intent);
         SeedSendAttempts(intent.IntentId, 3);
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),
@@ -688,8 +726,7 @@ public sealed class DispatchPendingNotificationsHandlerTests
         PendingNotification fresh = Pending();
         _store.Pending.Add(unresolved);
         _store.Pending.Add(fresh);
-        _sender.ProbeResults.Enqueue(
-            new EmailOperationProbe(EmailOperationStatus.InFlight, "Running", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationInFlight("Running"));
 
         DispatchRunResult result = await CreateHandler().HandleAsync(
             new DispatchPendingNotifications(),

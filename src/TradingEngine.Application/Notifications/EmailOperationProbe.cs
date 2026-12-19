@@ -1,6 +1,8 @@
 namespace TradingEngine.Application.Notifications;
 
-public sealed record EmailOperationProbe(
-    EmailOperationStatus Status,
-    string? ProviderStatus,
-    string? ErrorKind);
+public union EmailOperationProbe(
+    EmailOperationUnknown,
+    EmailOperationInFlight,
+    EmailOperationSucceeded,
+    EmailOperationRejected,
+    EmailProbeFailed);

@@ -38,7 +38,7 @@ public sealed class EmailDeliveryDispatcherTests : IEmailDeliveryStore
 
         EmailDispatchResult first = await dispatcher.DispatchAsync(work, CancellationToken.None);
         _loseOutcome = false;
-        _sender.ProbeResults.Enqueue(new EmailOperationProbe(EmailOperationStatus.Succeeded, "Succeeded", null));
+        _sender.ProbeResults.Enqueue(new EmailOperationSucceeded("Succeeded"));
         EmailDispatchResult recovered = await dispatcher.DispatchAsync(work, CancellationToken.None);
 
         Assert.That(first.Outcome, Is.EqualTo(DispatchItemOutcome.ClaimLost));
@@ -67,8 +67,8 @@ public sealed class EmailDeliveryDispatcherTests : IEmailDeliveryStore
         RecommendationEmail snapshot = new("synthetic", "fixed body", RecipientAddresses: ["snapshot@synthetic.example"]);
         EmailDeliveryWork work = new(Guid.NewGuid(), () => snapshot);
         EmailDeliveryDispatcher dispatcher = Dispatcher();
-        _sender.SendResults.Enqueue(new EmailSendResult(EmailSendOutcome.TransientFailure, null, "http_429"));
-        _sender.SendResults.Enqueue(new EmailSendResult(EmailSendOutcome.TransientFailure, null, "http_429"));
+        _sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
+        _sender.SendResults.Enqueue(new EmailTransientFailure("http_429"));
         await dispatcher.DispatchAsync(work, CancellationToken.None);
         await dispatcher.DispatchAsync(work, CancellationToken.None);
 

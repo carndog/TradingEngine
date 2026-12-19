@@ -28,7 +28,7 @@ internal sealed class RecordingEmailSender : IEmailSender
 
         EmailSendResult result = SendResults.Count > 0
             ? SendResults.Dequeue()
-            : new EmailSendResult(EmailSendOutcome.Accepted, operationId.ToString("D"), null);
+            : new EmailAccepted(operationId.ToString("D"));
 
         return Task.FromResult(result);
     }
@@ -40,7 +40,7 @@ internal sealed class RecordingEmailSender : IEmailSender
         Probes.Add(operationId);
         EmailOperationProbe probe = ProbeResults.Count > 0
             ? ProbeResults.Dequeue()
-            : new EmailOperationProbe(EmailOperationStatus.Unknown, null, null);
+            : new EmailOperationUnknown();
 
         return Task.FromResult(probe);
     }

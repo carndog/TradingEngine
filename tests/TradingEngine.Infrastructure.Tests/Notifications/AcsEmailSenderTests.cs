@@ -22,7 +22,8 @@ public sealed class AcsEmailSenderTests
         HttpClient httpClient = new(_handler);
         EmailClientOptions options = new()
         {
-            Transport = new HttpClientTransport(httpClient)
+            Transport = new HttpClientTransport(httpClient),
+            Retry = { MaxRetries = 0 }
         };
         EmailClient client = new(
             "endpoint=https://synthetic.communication.azure.com/;" +
@@ -50,8 +51,7 @@ public sealed class AcsEmailSenderTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.Outcome, Is.EqualTo(EmailSendOutcome.Accepted));
-            Assert.That(result.ProviderOperationId, Is.EqualTo(OperationId));
+            Assert.That(result.Value, Is.EqualTo(new EmailAccepted(OperationId)));
             Assert.That(SendRequestCount(), Is.EqualTo(1));
         });
     }
@@ -68,63 +68,70 @@ public sealed class AcsEmailSenderTests
             Guid.Parse(OperationId),
             CancellationToken.None);
         EmailOperationProbe running = await _sender.GetOperationStatusAsync(
-            send.ProviderOperationId!,
+            OperationId,
             CancellationToken.None);
         EmailOperationProbe succeeded = await _sender.GetOperationStatusAsync(
-            send.ProviderOperationId!,
+            OperationId,
             CancellationToken.None);
 
         Assert.Multiple(() =>
         {
-            Assert.That(send.Outcome, Is.EqualTo(EmailSendOutcome.Accepted));
-            Assert.That(running.Status, Is.EqualTo(EmailOperationStatus.InFlight));
-            Assert.That(
-                succeeded.Status,
-                Is.EqualTo(EmailOperationStatus.Succeeded));
+            Assert.That(send.Value, Is.EqualTo(new EmailAccepted(OperationId)));
+            Assert.That(running.Value, Is.EqualTo(new EmailOperationInFlight("Running")));
+            Assert.That(succeeded.Value, Is.EqualTo(new EmailOperationSucceeded("Succeeded")));
             Assert.That(SendRequestCount(), Is.EqualTo(1));
         });
     }
 
-    [Test]
-    public async Task ProbeLifecycle_WhenAcceptedThenFailed_ResolvesRejectedWithoutResend()
+    [TestCase("Failed")]
+    [TestCase("Canceled")]
+    public async Task ProbeLifecycle_WhenAcceptedThenRejected_ResolvesWithoutResend(string status)
     {
         EnqueueSendAccepted();
-        EnqueueOperationStatus("Failed");
+        EnqueueOperationStatus(status);
 
         EmailSendResult send = await _sender.SendAsync(
             Email(),
             Guid.Parse(OperationId),
             CancellationToken.None);
         EmailOperationProbe probe = await _sender.GetOperationStatusAsync(
-            send.ProviderOperationId!,
+            OperationId,
             CancellationToken.None);
 
         Assert.Multiple(() =>
         {
-            Assert.That(probe.Status, Is.EqualTo(EmailOperationStatus.Rejected));
+            Assert.That(send.Value, Is.EqualTo(new EmailAccepted(OperationId)));
+            Assert.That(probe.Value, Is.TypeOf<EmailOperationRejected>());
             Assert.That(SendRequestCount(), Is.EqualTo(1));
         });
     }
 
-    [Test]
-    public async Task ProbeLifecycle_WhenAcceptedThenCanceled_ResolvesRejectedWithoutResend()
+    [TestCase(HttpStatusCode.RequestTimeout, typeof(EmailTransientFailure))]
+    [TestCase(HttpStatusCode.TooManyRequests, typeof(EmailTransientFailure))]
+    [TestCase(HttpStatusCode.BadRequest, typeof(EmailTerminalFailure))]
+    [TestCase(HttpStatusCode.ServiceUnavailable, typeof(EmailAmbiguous))]
+    public async Task SendAsync_WhenProviderReturnsError_ClassifiesRetrySafety(HttpStatusCode status, Type expected)
     {
-        EnqueueSendAccepted();
-        EnqueueOperationStatus("Canceled");
+        _handler.Enqueue(status, "{}");
 
-        EmailSendResult send = await _sender.SendAsync(
-            Email(),
-            Guid.Parse(OperationId),
-            CancellationToken.None);
-        EmailOperationProbe probe = await _sender.GetOperationStatusAsync(
-            send.ProviderOperationId!,
-            CancellationToken.None);
+        EmailSendResult send = await _sender.SendAsync(Email(), Guid.Parse(OperationId), CancellationToken.None);
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(probe.Status, Is.EqualTo(EmailOperationStatus.Rejected));
-            Assert.That(SendRequestCount(), Is.EqualTo(1));
-        });
+        Assert.That(send.Value, Is.TypeOf(expected));
+        Assert.That(SendRequestCount(), Is.EqualTo(1));
+    }
+
+    [TestCase(HttpStatusCode.NotFound, typeof(EmailOperationUnknown))]
+    [TestCase(HttpStatusCode.ServiceUnavailable, typeof(EmailProbeFailed))]
+    public async Task GetOperationStatusAsync_WhenProviderReturnsError_DistinguishesUnknownFromProbeFailure(
+        HttpStatusCode status,
+        Type expected)
+    {
+        _handler.Enqueue(status, "{}");
+
+        EmailOperationProbe probe = await _sender.GetOperationStatusAsync(OperationId, CancellationToken.None);
+
+        Assert.That(probe.Value, Is.TypeOf(expected));
+        Assert.That(SendRequestCount(), Is.Zero);
     }
 
     private void EnqueueSendAccepted()
