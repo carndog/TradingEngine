@@ -53,7 +53,7 @@ public sealed class EToroMarketDataRegistrationTests
     }
 
     [Test]
-    public void AddEtoroMarketData_WithSearchPageSizeOutsideBounds_FailsStartupValidation(
+    public async Task AddEtoroMarketData_WithSearchPageSizeOutsideBounds_FailsStartupValidation(
         [Values(0, 101)] int searchPageSize)
     {
         using ServiceProvider provider = BuildProvider(new Dictionary<string, string?>
@@ -64,12 +64,12 @@ public sealed class EToroMarketDataRegistrationTests
                 System.Globalization.CultureInfo.InvariantCulture)
         });
 
-        IStartupValidator validator = provider
-            .GetServices<IStartupValidator>()
+        IAsyncStartupValidator validator = provider
+            .GetServices<IAsyncStartupValidator>()
             .Single();
 
-        Assert.That(
-            () => validator.Validate(),
+        await Assert.ThatAsync(
+            async () => await validator.ValidateAsync(CancellationToken.None),
             Throws.TypeOf<OptionsValidationException>());
     }
 
@@ -351,14 +351,16 @@ public sealed class EToroMarketDataRegistrationTests
     [TestCase(0)]
     [TestCase(-1)]
     [TestCase(1001)]
-    public void AddEtoroMarketData_InvalidBatchSize_FailsStartupValidation(int size)
+    public async Task AddEtoroMarketData_InvalidBatchSize_FailsStartupValidation(int size)
     {
         using ServiceProvider provider = BuildProvider(new Dictionary<string, string?>
         {
             ["EToro:MarketData:BatchSize"] = size.ToString(System.Globalization.CultureInfo.InvariantCulture)
         });
 
-        Assert.That(() => provider.GetRequiredService<IStartupValidator>().Validate(),
+        IAsyncStartupValidator validator = provider.GetRequiredService<IAsyncStartupValidator>();
+        await Assert.ThatAsync(
+            async () => await validator.ValidateAsync(CancellationToken.None),
             Throws.TypeOf<OptionsValidationException>());
     }
 
