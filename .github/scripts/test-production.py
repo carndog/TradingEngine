@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +21,7 @@ def load(name):
 
 
 release = load('production-release')
+runtime = load('production-runtime')
 settings = load('production-settings')
 probe = load('verify-production')
 copy_database = load('copy-production-database')
@@ -80,6 +82,92 @@ class ReleaseTests(unittest.TestCase):
             (directory / 'efbundle').write_text('modified migration')
             with self.assertRaises(ValueError):
                 release.verify_package(directory, self.sha)
+
+
+class ProductionRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.package = Path(temporary.name, 'api.zip')
+        self.enterContext(patch.dict(os.environ, RESOURCE_GROUP='synthetic-group', AZURE_WEBAPP_NAME='synthetic-app'))
+        self.azure = self.enterContext(patch.object(runtime.subprocess, 'run'))
+        self.azure.return_value.stdout = 'dotnet|11\n'
+
+    def write_package(self, version='11.0', **overrides):
+        options = {'tfm': f'net{version}', 'frameworks': [
+            {'name': 'Microsoft.NETCore.App', 'version': f'{version}.0'},
+            {'name': 'Microsoft.AspNetCore.App', 'version': f'{version}.0'}]}
+        with ZipFile(self.package, 'w') as archive:
+            archive.writestr(runtime.CONFIG, json.dumps({'runtimeOptions': options | overrides}))
+
+    def test_matching_stacks_use_the_selected_app_and_support_future_releases(self):
+        for version, stack in [('10.0', 'DOTNETCORE|10.0'), ('11.0', 'dotnet|11\n'), ('12.0', 'DotNet|12.0')]:
+            with self.subTest(stack=stack):
+                self.write_package(version)
+                self.azure.return_value.stdout = stack
+                runtime.verify(self.package)
+        self.azure.assert_called_with(
+            ['az', 'webapp', 'config', 'show', '--resource-group', 'synthetic-group',
+             '--name', 'synthetic-app', '--query', 'linuxFxVersion', '--output', 'tsv', '--only-show-errors'],
+            capture_output=True, text=True, check=True, timeout=60)
+
+    def test_single_framework_accepts_managed_patch_updates(self):
+        options = {'tfm': 'net11.0', 'framework': {'name': 'Microsoft.AspNetCore.App', 'version': '11.0.1'}}
+        with ZipFile(self.package, 'w') as archive:
+            archive.writestr(runtime.CONFIG, json.dumps({'runtimeOptions': options}))
+        runtime.verify(self.package)
+
+    def test_mismatch_blocks_upgrade_rollback_and_different_minor(self):
+        for version, stack in [('11.0', 'DOTNETCORE|10.0'), ('10.0', 'dotnet|11'), ('11.0', 'dotnet|11.1')]:
+            with self.subTest(version=version, stack=stack):
+                self.write_package(version)
+                self.azure.return_value.stdout = stack
+                with self.assertRaisesRegex(ValueError, 'Package requires .*Production is configured for'):
+                    runtime.verify(self.package)
+
+    def test_unknown_or_missing_stack_is_rejected_without_echoing_it(self):
+        self.write_package()
+        for stack in ('', 'None', 'DOCKER|private-image', 'dotnet|11-preview', 'dotnet|11\ndotnet|10'):
+            with self.subTest(stack=stack):
+                self.azure.return_value.stdout = stack
+                with self.assertRaisesRegex(ValueError, '^Cannot verify the Production App Service .NET runtime[.]$'):
+                    runtime.verify(self.package)
+
+    def test_failed_azure_lookup_blocks_deployment(self):
+        self.write_package()
+        for error in (subprocess.CalledProcessError(1, 'az'), subprocess.TimeoutExpired('az', 60)):
+            with self.subTest(error=error):
+                self.azure.side_effect = error
+                with self.assertRaisesRegex(ValueError, 'Cannot verify the Production'):
+                    runtime.verify(self.package)
+
+    def test_unreadable_missing_or_duplicate_config_stops_before_azure(self):
+        self.package.write_bytes(b'invalid archive')
+        with self.assertRaises(ValueError):
+            runtime.verify(self.package)
+        for name, content in [('other.runtimeconfig.json', '{}'), (runtime.CONFIG, '{'), (runtime.CONFIG, '{}')]:
+            with self.subTest(name=name, content=content):
+                with ZipFile(self.package, 'w') as archive:
+                    archive.writestr(name, content)
+                with self.assertRaises(ValueError):
+                    runtime.verify(self.package)
+        self.write_package()
+        with ZipFile(self.package, 'a') as archive, self.assertWarns(UserWarning):
+            archive.writestr(runtime.CONFIG, archive.read(runtime.CONFIG))
+        with self.assertRaises(ValueError):
+            runtime.verify(self.package)
+        self.azure.assert_not_called()
+
+    def test_invalid_or_conflicting_framework_data_stops_before_azure(self):
+        for overrides in [{'tfm': 'netinvalid'}, {'tfm': 'net10.0'}, {'frameworks': []},
+                          {'frameworks': [{'name': 'Microsoft.NETCore.App', 'version': 'bad'}]},
+                          {'frameworks': [{'name': 'Microsoft.NETCore.App', 'version': '11.0.0'},
+                                          {'name': 'Microsoft.AspNetCore.App', 'version': '10.0.0'}]}]:
+            with self.subTest(overrides=overrides):
+                self.write_package(**overrides)
+                with self.assertRaises(ValueError):
+                    runtime.verify(self.package)
+        self.azure.assert_not_called()
 
 
 class SettingsTests(unittest.TestCase):
