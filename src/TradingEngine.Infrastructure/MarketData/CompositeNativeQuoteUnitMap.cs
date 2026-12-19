@@ -34,30 +34,9 @@ public sealed class CompositeNativeQuoteUnitMap : INativeQuoteUnitMap
             return persisted.Error;
         }
 
-        string? deploymentCurrency = DeploymentCurrency(exchange, symbol);
-        string? persistedCurrency = persisted.IsSuccess
-            ? persisted.Value.Listing.NativeQuoteCurrency
-            : null;
-
-        if (persistedCurrency is not null
-            && deploymentCurrency is not null
-            && string.Equals(
-                persistedCurrency,
-                deploymentCurrency,
-                StringComparison.OrdinalIgnoreCase) is false)
-        {
-            return new NativeQuoteUnitResolution(
-                null,
-                persisted.IsSuccess ? persisted.Value : null,
-                deploymentCurrency,
-                true);
-        }
-
-        return new NativeQuoteUnitResolution(
-            persistedCurrency ?? deploymentCurrency,
+        return NativeQuoteUnitResolution.FromSources(
             persisted.IsSuccess ? persisted.Value : null,
-            deploymentCurrency,
-            false);
+            DeploymentCurrency(exchange, symbol));
     }
 
     private string? DeploymentCurrency(string exchange, string symbol)

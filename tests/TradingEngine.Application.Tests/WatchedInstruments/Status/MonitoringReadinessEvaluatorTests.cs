@@ -45,7 +45,7 @@ public sealed class MonitoringReadinessEvaluatorTests
     {
         StubNativeQuoteUnitMap quoteUnits = new()
         {
-            Result = new NativeQuoteUnitResolution("USD", null, "USD", true)
+            Result = StubNativeQuoteUnitMap.SourceConflict()
         };
         MonitoringReadinessEvaluator evaluator = CreateEvaluator(quoteUnits);
 
@@ -62,6 +62,18 @@ public sealed class MonitoringReadinessEvaluatorTests
                 result.Error.Code,
                 Is.EqualTo(MarketDataErrors.QuoteCurrencySourceConflict.Code));
         });
+    }
+
+    [Test]
+    public async Task EvaluateAsync_DefaultResolutionWithPendingUnit_BlocksMonitoringBeforeCheckingSession()
+    {
+        StubMarketSessionPolicy sessions = new();
+        MonitoringReadinessEvaluator evaluator = CreateEvaluator(StubNativeQuoteUnitMap.WithDefaultResolution(), sessions);
+
+        Result result = await evaluator.EvaluateAsync("XTEST", "DEMO-2", "GBP", CancellationToken.None, "GBP");
+
+        Assert.That(result.Error.Code, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(sessions.Calls, Is.Empty);
     }
 
     [Test]

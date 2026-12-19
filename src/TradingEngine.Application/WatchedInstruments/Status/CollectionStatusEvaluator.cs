@@ -105,44 +105,13 @@ public sealed class CollectionStatusEvaluator
                 null);
         }
 
-        NativeQuoteUnitResolution resolution = resolved.Value;
-        if (resolution.SourceConflict)
+        Error? error = resolved.Value.CollectionError(instrument.QuoteCurrency);
+        if (error is not null)
         {
-            return new CollectionStatusInfo(
-                InstrumentCollectionStatus.NativeUnitConflict,
-                MarketDataErrors.QuoteCurrencySourceConflict.Code,
-                MarketDataErrors.QuoteCurrencySourceConflict.Description,
-                null,
-                null,
-                null,
-                null);
-        }
-
-        if (resolution.NativeQuoteCurrency is null)
-        {
-            return new CollectionStatusInfo(
-                InstrumentCollectionStatus.NativeUnitUnconfirmed,
-                MarketDataErrors.QuoteCurrencyUnconfigured.Code,
-                MarketDataErrors.QuoteCurrencyUnconfigured.Description,
-                null,
-                null,
-                null,
-                null);
-        }
-
-        if (string.Equals(
-                resolution.NativeQuoteCurrency,
-                instrument.QuoteCurrency,
-                StringComparison.Ordinal) is false)
-        {
-            return new CollectionStatusInfo(
-                InstrumentCollectionStatus.NativeUnitConflict,
-                MarketDataErrors.QuoteCurrencyConflict.Code,
-                MarketDataErrors.QuoteCurrencyConflict.Description,
-                null,
-                null,
-                null,
-                null);
+            InstrumentCollectionStatus status = error.Type == ErrorType.Conflict
+                ? InstrumentCollectionStatus.NativeUnitConflict
+                : InstrumentCollectionStatus.NativeUnitUnconfirmed;
+            return new CollectionStatusInfo(status, error.Code, error.Description, null, null, null, null);
         }
 
         IReadOnlyDictionary<Guid, PriceCollectionAttempt> attempts =

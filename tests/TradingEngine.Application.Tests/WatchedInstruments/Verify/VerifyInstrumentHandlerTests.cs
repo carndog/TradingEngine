@@ -82,7 +82,7 @@ public sealed class VerifyInstrumentHandlerTests
     [TestCase("USD")]
     public async Task HandleAsync_UnconfirmedUnit_DoesNotTrustFormOrRequestQuote(string? typedUnit)
     {
-        _units.Result = new NativeQuoteUnitResolution(null, null, null, false);
+        _units.Result = NativeQuoteUnitResolution.FromSources(null, null);
 
         Result<InstrumentVerification> result = await _handler.HandleAsync(
             Command with { NativeQuoteCurrency = typedUnit }, CancellationToken.None);
@@ -90,6 +90,21 @@ public sealed class VerifyInstrumentHandlerTests
         Assert.That(result.Value.ResolutionState, Is.EqualTo(ListingResolutionState.Resolved));
         Assert.That(result.Value.NativeQuoteCurrency, Is.Null);
         Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(MarketDataErrors.QuoteCurrencyUnconfigured.Code));
+        Assert.That(_provider.Requests, Is.Empty);
+    }
+
+    [Test]
+    public async Task HandleAsync_DefaultUnitResolution_KeepsRecognitionAndBlocksQuote()
+    {
+        _units.Result = Result<NativeQuoteUnitResolution>.Success(default);
+
+        Result<InstrumentVerification> result = await _handler.HandleAsync(Command, CancellationToken.None);
+
+        Assert.That(result.Value.ResolutionState, Is.EqualTo(ListingResolutionState.Resolved));
+        Assert.That(result.Value.Listing, Is.Not.Null);
+        Assert.That(result.Value.ReadinessDetailCode, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(result.Value.ReadyForMonitoring, Is.False);
+        Assert.That(result.Value.Quote, Is.Null);
         Assert.That(_provider.Requests, Is.Empty);
     }
 
@@ -110,7 +125,7 @@ public sealed class VerifyInstrumentHandlerTests
         }
         else if (mode == "source")
         {
-            _units.Result = new NativeQuoteUnitResolution("USD", null, "GBP", true);
+            _units.Result = StubNativeQuoteUnitMap.SourceConflict();
         }
         else
         {
@@ -335,7 +350,7 @@ public sealed class VerifyInstrumentHandlerTests
     [TestCase("", null, "")]
     public async Task HandleAsync_OptionalCurrency_UsesOnlyTrustedUnit(string entered, string? native, string expected)
     {
-        _units.Result = new NativeQuoteUnitResolution(native, null, native, false);
+        _units.Result = NativeQuoteUnitResolution.FromSources(null, native);
 
         Result<InstrumentVerification> result = await _handler.HandleAsync(
             Command with { QuoteCurrency = entered }, CancellationToken.None);
@@ -352,7 +367,7 @@ public sealed class VerifyInstrumentHandlerTests
     {
         if (persistedConflict)
         {
-            _units.Result = new NativeQuoteUnitResolution("USD", null, "GBP", true);
+            _units.Result = StubNativeQuoteUnitMap.SourceConflict();
         }
         else
         {
@@ -373,7 +388,9 @@ public sealed class VerifyInstrumentHandlerTests
     public async Task HandleAsync_SourceChangesDuringReadiness_DoesNotAutofillConflictingUnits()
     {
         _units.Responder = (_, _) => Task.FromResult<Result<NativeQuoteUnitResolution>>(
-            new NativeQuoteUnitResolution("USD", null, "USD", _units.Calls.Count > 1));
+            _units.Calls.Count > 1
+                ? StubNativeQuoteUnitMap.SourceConflict()
+                : NativeQuoteUnitResolution.FromSources(null, "USD"));
 
         Result<InstrumentVerification> result = await _handler.HandleAsync(
             Command with { QuoteCurrency = "" }, CancellationToken.None);

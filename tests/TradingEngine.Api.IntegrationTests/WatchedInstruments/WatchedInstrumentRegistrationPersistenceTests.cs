@@ -349,13 +349,8 @@ public sealed class WatchedInstrumentRegistrationPersistenceTests
                 "XTEST",
                 "LISTING-E2E",
                 CancellationToken.None);
-            Assert.Multiple(() =>
-            {
-                Assert.That(resolution.IsSuccess, Is.True);
-                Assert.That(resolution.Value.NativeQuoteCurrency, Is.EqualTo("GBP"));
-                Assert.That(resolution.Value.Persisted, Is.Not.Null);
-                Assert.That(resolution.Value.SourceConflict, Is.False);
-            });
+            Assert.That(resolution.IsSuccess, Is.True);
+            Assert.That(resolution.Value is ConfiguredQuoteUnit { NativeQuoteCurrency: "GBP", Persisted: not null }, Is.True);
         }
 
         PriceCollectionRunResult rebuiltRun = await RunCollectionAsync(rebuilt);

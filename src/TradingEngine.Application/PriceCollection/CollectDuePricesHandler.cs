@@ -605,26 +605,7 @@ public sealed class CollectDuePricesHandler
             return resolved.Error.Code;
         }
 
-        NativeQuoteUnitResolution resolution = resolved.Value;
-        if (resolution.SourceConflict)
-        {
-            return MarketDataErrors.QuoteCurrencySourceConflict.Code;
-        }
-
-        if (resolution.NativeQuoteCurrency is null)
-        {
-            return MarketDataErrors.QuoteCurrencyUnconfigured.Code;
-        }
-
-        if (string.Equals(
-                resolution.NativeQuoteCurrency,
-                instrument.QuoteCurrency,
-                StringComparison.Ordinal) is false)
-        {
-            return MarketDataErrors.QuoteCurrencyConflict.Code;
-        }
-
-        return null;
+        return resolved.Value.CollectionError(instrument.QuoteCurrency)?.Code;
     }
 
     private async Task<PriceCollectionItemResult> RecordObservationAsync(

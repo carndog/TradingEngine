@@ -372,14 +372,28 @@ public sealed class RegisterWatchedInstrumentHandlerTests
     }
 
     [Test]
+    public async Task HandleAsync_DefaultUnitResolution_RejectsRegistrationBeforeSaving()
+    {
+        CapturingWatchedInstrumentStore store = new();
+        RegisterWatchedInstrumentHandler handler = CreateHandler(
+            new FakeClock(Now),
+            store,
+            quoteUnits: StubNativeQuoteUnitMap.WithDefaultResolution());
+        RegisterWatchedInstrument command = new(
+            "demo-2", "xtest", "gbp", 60, MonitoringState.Configured, CreateDefinition(), "test-admin", "gbp");
+
+        Result<WatchedInstrumentRegistrationOutcome> result = await handler.HandleAsync(command, CancellationToken.None);
+
+        Assert.That(result.Error.Code, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(store.AddedRegistration, Is.Null);
+    }
+
+    [Test]
     public async Task HandleAsync_WhenConfirmedUnitConflictsWithDeployment_ReturnsSourceConflict()
     {
         FakeClock clock = new(Now);
         CapturingWatchedInstrumentStore store = new();
-        StubNativeQuoteUnitMap quoteUnits = new()
-        {
-            Result = new NativeQuoteUnitResolution("USD", null, "USD", false)
-        };
+        StubNativeQuoteUnitMap quoteUnits = StubNativeQuoteUnitMap.Configured("USD");
         RegisterWatchedInstrumentHandler handler = CreateHandler(
             clock,
             store,
@@ -402,6 +416,8 @@ public sealed class RegisterWatchedInstrumentHandlerTests
         {
             Assert.That(result.IsFailure, Is.True);
             Assert.That(result.Error.Code, Is.EqualTo(MarketDataErrors.QuoteCurrencySourceConflict.Code));
+            Assert.That(result.Error.Extensions!["persistedCurrency"], Is.Null);
+            Assert.That(result.Error.Extensions["deploymentCurrency"], Is.EqualTo("USD"));
             Assert.That(store.AddedRegistration, Is.Null);
         });
     }

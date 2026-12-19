@@ -30,13 +30,12 @@ public sealed class CompositeNativeQuoteUnitMapTests
             CancellationToken.None);
 
         Assert.That(result.IsSuccess, Is.True);
-        Assert.Multiple(() =>
+        Assert.That(result.Value is ConfiguredQuoteUnit
         {
-            Assert.That(result.Value.NativeQuoteCurrency, Is.EqualTo("GBP"));
-            Assert.That(result.Value.Persisted, Is.Not.Null);
-            Assert.That(result.Value.DeploymentCurrency, Is.EqualTo("GBP"));
-            Assert.That(result.Value.SourceConflict, Is.False);
-        });
+            NativeQuoteCurrency: "GBP",
+            Persisted: not null,
+            DeploymentCurrency: "GBP"
+        }, Is.True);
     }
 
     [Test]
@@ -54,13 +53,12 @@ public sealed class CompositeNativeQuoteUnitMapTests
             CancellationToken.None);
 
         Assert.That(result.IsSuccess, Is.True);
-        Assert.Multiple(() =>
+        Assert.That(result.Value is ConfiguredQuoteUnit
         {
-            Assert.That(result.Value.NativeQuoteCurrency, Is.EqualTo("GBX"));
-            Assert.That(result.Value.Persisted, Is.Not.Null);
-            Assert.That(result.Value.DeploymentCurrency, Is.Null);
-            Assert.That(result.Value.SourceConflict, Is.False);
-        });
+            NativeQuoteCurrency: "GBX",
+            Persisted: not null,
+            DeploymentCurrency: null
+        }, Is.True);
     }
 
     [Test]
@@ -77,17 +75,16 @@ public sealed class CompositeNativeQuoteUnitMapTests
             CancellationToken.None);
 
         Assert.That(result.IsSuccess, Is.True);
-        Assert.Multiple(() =>
+        Assert.That(result.Value is ConfiguredQuoteUnit
         {
-            Assert.That(result.Value.NativeQuoteCurrency, Is.EqualTo("GBP"));
-            Assert.That(result.Value.Persisted, Is.Null);
-            Assert.That(result.Value.DeploymentCurrency, Is.EqualTo("GBP"));
-            Assert.That(result.Value.SourceConflict, Is.False);
-        });
+            NativeQuoteCurrency: "GBP",
+            Persisted: null,
+            DeploymentCurrency: "GBP"
+        }, Is.True);
     }
 
     [Test]
-    public async Task ResolveAsync_WhenNeitherSource_ReturnsNullUnit()
+    public async Task ResolveAsync_WhenNeitherSource_ReturnsUnconfiguredUnit()
     {
         StubListingConfigurationStore listings = new();
         CompositeNativeQuoteUnitMap map = CreateMap(listings);
@@ -98,13 +95,7 @@ public sealed class CompositeNativeQuoteUnitMapTests
             CancellationToken.None);
 
         Assert.That(result.IsSuccess, Is.True);
-        Assert.Multiple(() =>
-        {
-            Assert.That(result.Value.NativeQuoteCurrency, Is.Null);
-            Assert.That(result.Value.Persisted, Is.Null);
-            Assert.That(result.Value.DeploymentCurrency, Is.Null);
-            Assert.That(result.Value.SourceConflict, Is.False);
-        });
+        Assert.That(result.Value is UnconfiguredQuoteUnit, Is.True);
     }
 
     [Test]
@@ -124,13 +115,11 @@ public sealed class CompositeNativeQuoteUnitMapTests
             CancellationToken.None);
 
         Assert.That(result.IsSuccess, Is.True);
-        Assert.Multiple(() =>
+        Assert.That(result.Value is QuoteUnitSourceConflict
         {
-            Assert.That(result.Value.SourceConflict, Is.True);
-            Assert.That(result.Value.NativeQuoteCurrency, Is.Null);
-            Assert.That(result.Value.Persisted, Is.Not.Null);
-            Assert.That(result.Value.DeploymentCurrency, Is.EqualTo("GBP"));
-        });
+            Persisted.Listing.NativeQuoteCurrency: "USD",
+            DeploymentCurrency: "GBP"
+        }, Is.True);
     }
 
     [Test]
@@ -170,7 +159,7 @@ public sealed class CompositeNativeQuoteUnitMapTests
             CancellationToken.None);
 
         Assert.That(result.IsSuccess, Is.True);
-        Assert.That(result.Value.DeploymentCurrency, Is.EqualTo("GBP"));
+        Assert.That(result.Value is ConfiguredQuoteUnit { DeploymentCurrency: "GBP" }, Is.True);
     }
 
     private static CompositeNativeQuoteUnitMap CreateMap(

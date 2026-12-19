@@ -110,6 +110,20 @@ public sealed class CollectionStatusEvaluatorTests
     }
 
     [Test]
+    public async Task EvaluateAsync_DefaultUnitResolution_BlocksCollection()
+    {
+        CollectionStatusEvaluator evaluator = CreateEvaluator(
+            quoteUnits: StubNativeQuoteUnitMap.WithDefaultResolution());
+
+        CollectionStatusInfo result = await evaluator.EvaluateAsync(
+            CreateInstrument(MonitoringState.Monitored),
+            CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(InstrumentCollectionStatus.NativeUnitUnconfirmed));
+        Assert.That(result.ReasonCode, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+    }
+
+    [Test]
     public async Task EvaluateAsync_WhenUnitResolutionFails_ReturnsNativeUnitUnconfirmed()
     {
         StubNativeQuoteUnitMap quoteUnits = new()
@@ -138,7 +152,7 @@ public sealed class CollectionStatusEvaluatorTests
     {
         StubNativeQuoteUnitMap quoteUnits = new()
         {
-            Result = new NativeQuoteUnitResolution(null, null, "GBP", true)
+            Result = StubNativeQuoteUnitMap.SourceConflict()
         };
         CollectionStatusEvaluator evaluator = CreateEvaluator(quoteUnits: quoteUnits);
 

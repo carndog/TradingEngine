@@ -25,11 +25,7 @@ public sealed class ConfirmListingUnitHandlerTests
         StubListingConfigurationStore listings = new();
         StubNativeQuoteUnitMap quoteUnits = new()
         {
-            Result = new NativeQuoteUnitResolution(
-                "GBP",
-                CreatePersistedSnapshot("GBP"),
-                "GBP",
-                false)
+            Result = NativeQuoteUnitResolution.FromSources(StubNativeQuoteUnitMap.CreatePersisted("GBP"), "GBP")
         };
         FakeClock clock = new(Now);
         ConfirmListingUnitHandler handler = CreateHandler(
@@ -178,13 +174,30 @@ public sealed class ConfirmListingUnitHandlerTests
     }
 
     [Test]
+    public async Task HandleAsync_DefaultUnitResolution_RejectsConfirmationBeforeSaving()
+    {
+        StubListingConfigurationStore listings = new();
+        ConfirmListingUnitHandler handler = CreateHandler(
+            CreateInstruments(),
+            listings,
+            quoteUnits: StubNativeQuoteUnitMap.WithDefaultResolution());
+
+        Result<ListingStatusInfo> result = await handler.HandleAsync(
+            new ConfirmListingUnit(InstrumentId, "GBP", null, "test-admin"),
+            CancellationToken.None);
+
+        Assert.That(result.Error.Code, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
+        Assert.That(listings.SavedUpsert, Is.Null);
+    }
+
+    [Test]
     public async Task HandleAsync_WhenSourcesConflict_ReturnsSourceConflictError()
     {
         CapturingWatchedInstrumentStore instruments = CreateInstruments();
         StubListingConfigurationStore listings = new();
         StubNativeQuoteUnitMap quoteUnits = new()
         {
-            Result = new NativeQuoteUnitResolution("USD", null, "USD", true)
+            Result = StubNativeQuoteUnitMap.SourceConflict()
         };
         ConfirmListingUnitHandler handler = CreateHandler(
             instruments,
@@ -201,6 +214,8 @@ public sealed class ConfirmListingUnitHandlerTests
             Assert.That(
                 result.Error.Code,
                 Is.EqualTo(MarketDataErrors.QuoteCurrencySourceConflict.Code));
+            Assert.That(result.Error.Extensions!["persistedCurrency"], Is.EqualTo("USD"));
+            Assert.That(result.Error.Extensions["deploymentCurrency"], Is.EqualTo("GBP"));
             Assert.That(listings.SavedUpsert, Is.Null);
         });
     }
@@ -210,10 +225,7 @@ public sealed class ConfirmListingUnitHandlerTests
     {
         CapturingWatchedInstrumentStore instruments = CreateInstruments();
         StubListingConfigurationStore listings = new();
-        StubNativeQuoteUnitMap quoteUnits = new()
-        {
-            Result = new NativeQuoteUnitResolution("USD", null, "USD", false)
-        };
+        StubNativeQuoteUnitMap quoteUnits = StubNativeQuoteUnitMap.Configured("USD");
         ConfirmListingUnitHandler handler = CreateHandler(
             instruments,
             listings,
@@ -287,10 +299,7 @@ public sealed class ConfirmListingUnitHandlerTests
     {
         CapturingWatchedInstrumentStore instruments = CreateInstruments();
         StubListingConfigurationStore listings = new();
-        StubNativeQuoteUnitMap quoteUnits = new()
-        {
-            Result = new NativeQuoteUnitResolution("GBP", null, "GBP", false)
-        };
+        StubNativeQuoteUnitMap quoteUnits = StubNativeQuoteUnitMap.Configured("GBP");
         ConfirmListingUnitHandler handler = CreateHandler(
             instruments,
             listings,
@@ -316,10 +325,7 @@ public sealed class ConfirmListingUnitHandlerTests
         {
             SaveResult = InstrumentListingErrors.ConcurrentChange
         };
-        StubNativeQuoteUnitMap quoteUnits = new()
-        {
-            Result = new NativeQuoteUnitResolution("GBP", null, "GBP", false)
-        };
+        StubNativeQuoteUnitMap quoteUnits = StubNativeQuoteUnitMap.Configured("GBP");
         ConfirmListingUnitHandler handler = CreateHandler(
             instruments,
             listings,
@@ -374,25 +380,6 @@ public sealed class ConfirmListingUnitHandlerTests
             units,
             new ListingStatusEvaluator(units),
             clock ?? new FakeClock(Now));
-    }
-
-    private static ListingConfigurationSnapshot CreatePersistedSnapshot(string unit)
-    {
-        InstrumentListing listing = InstrumentListing.Restore(
-            "XTEST",
-            "DEMO-2",
-            "eToro",
-            4242,
-            "DEMO-2",
-            "Test Exchange",
-            "Demo Two",
-            unit,
-            ListingUnitSource.Administrator,
-            "test-admin",
-            Now,
-            Now).Value;
-
-        return new ListingConfigurationSnapshot(listing, [9, 9, 9, 9]);
     }
 
     private static CapturingWatchedInstrumentStore CreateInstruments()

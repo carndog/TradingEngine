@@ -66,7 +66,7 @@ public sealed class CalendarBatchCollectionTests
             {
                 _clock.Advance(Duration.FromSeconds(10));
             }
-            return Task.FromResult<Result<NativeQuoteUnitResolution>>(new NativeQuoteUnitResolution("USD", null, "USD", false));
+            return Task.FromResult(units.Result);
         };
 
         PriceCollectionRunResult result = await Handler(units).HandleAsync(new CollectDuePrices(), CancellationToken.None);
@@ -90,7 +90,7 @@ public sealed class CalendarBatchCollectionTests
                 suspended = true;
                 _clock.Advance(Duration.FromDays(6));
             }
-            return Task.FromResult<Result<NativeQuoteUnitResolution>>(new NativeQuoteUnitResolution("USD", null, "USD", false));
+            return Task.FromResult(units.Result);
         };
 
         PriceCollectionRunResult expired = await Handler(units).HandleAsync(new CollectDuePrices(), CancellationToken.None);
@@ -137,7 +137,7 @@ public sealed class CalendarBatchCollectionTests
                 advanced = true;
                 _clock.Advance(Duration.FromSeconds(11));
             }
-            return Task.FromResult<Result<NativeQuoteUnitResolution>>(new NativeQuoteUnitResolution("USD", null, "USD", false));
+            return Task.FromResult(units.Result);
         };
         CollectDuePricesHandler handler = Handler(units);
 
