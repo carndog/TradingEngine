@@ -1,7 +1,6 @@
 namespace TradingEngine.Application.Notifications;
 
-public union EmailSendResult(
-    EmailAccepted,
-    EmailTransientFailure,
-    EmailTerminalFailure,
-    EmailAmbiguous);
+public sealed record EmailSendResult(
+    EmailSendOutcome Outcome,
+    string? ProviderOperationId,
+    string? ErrorKind);

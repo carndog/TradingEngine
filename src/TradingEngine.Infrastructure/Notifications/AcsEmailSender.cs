@@ -49,20 +49,32 @@ public sealed class AcsEmailSender : IEmailSender
                 operationId,
                 cancellationToken);
 
-            return new EmailAccepted(operation.Id);
+            return new EmailSendResult(
+                EmailSendOutcome.Accepted,
+                operation.Id,
+                null);
         }
         catch (OperationCanceledException) when (
             cancellationToken.IsCancellationRequested is false)
         {
-            return new EmailAmbiguous("timeout");
+            return new EmailSendResult(
+                EmailSendOutcome.Ambiguous,
+                null,
+                "timeout");
         }
         catch (RequestFailedException exception)
         {
-            return Classify(exception);
+            return new EmailSendResult(
+                Classify(exception),
+                null,
+                ErrorKind(exception));
         }
         catch (Exception)
         {
-            return new EmailAmbiguous("unexpected");
+            return new EmailSendResult(
+                EmailSendOutcome.Ambiguous,
+                null,
+                "unexpected");
         }
     }
 
@@ -77,78 +89,93 @@ public sealed class AcsEmailSender : IEmailSender
             EmailSendOperation operation = new(operationId, _client);
             await operation.UpdateStatusAsync(cancellationToken);
 
-            return MapStatus(operation);
+            string providerStatus = operation.HasValue
+                ? operation.Value.Status.ToString()
+                : "Running";
+
+            return new EmailOperationProbe(
+                MapStatus(operation),
+                providerStatus,
+                null);
         }
         catch (RequestFailedException exception) when (exception.Status == 404)
         {
-            return new EmailOperationUnknown();
+            return new EmailOperationProbe(
+                EmailOperationStatus.Unknown,
+                null,
+                "operation_unknown");
         }
         catch (RequestFailedException exception) when (
             exception.Status is >= 200 and < 300)
         {
-            return new EmailOperationRejected(
+            return new EmailOperationProbe(
+                EmailOperationStatus.Rejected,
                 exception.ErrorCode ?? "Failed",
                 "provider_rejected");
         }
         catch (OperationCanceledException) when (
             cancellationToken.IsCancellationRequested is false)
         {
-            return new EmailProbeFailed("timeout");
+            return new EmailOperationProbe(
+                EmailOperationStatus.ProbeFailed,
+                null,
+                "timeout");
         }
         catch (RequestFailedException exception)
         {
-            return new EmailProbeFailed(ErrorKind(exception));
+            return new EmailOperationProbe(
+                EmailOperationStatus.ProbeFailed,
+                null,
+                ErrorKind(exception));
         }
         catch (Exception)
         {
-            return new EmailProbeFailed("unexpected");
+            return new EmailOperationProbe(
+                EmailOperationStatus.ProbeFailed,
+                null,
+                "unexpected");
         }
     }
 
-    private static EmailOperationProbe MapStatus(EmailSendOperation operation)
+    private static EmailOperationStatus MapStatus(EmailSendOperation operation)
     {
-        string providerStatus = operation.HasValue
-            ? operation.Value.Status.ToString()
-            : "Running";
-
         if (operation.HasCompleted is false)
         {
-            return new EmailOperationInFlight(providerStatus);
+            return EmailOperationStatus.InFlight;
         }
 
         if (operation.HasValue is false)
         {
-            return new EmailProbeFailed(providerStatus, providerStatus);
+            return EmailOperationStatus.ProbeFailed;
         }
 
         EmailSendStatus status = operation.Value.Status;
         if (status == EmailSendStatus.Succeeded)
         {
-            return new EmailOperationSucceeded(providerStatus);
+            return EmailOperationStatus.Succeeded;
         }
 
         if (status == EmailSendStatus.Failed || status == EmailSendStatus.Canceled)
         {
-            return new EmailOperationRejected(providerStatus);
+            return EmailOperationStatus.Rejected;
         }
 
-        return new EmailOperationInFlight(providerStatus);
+        return EmailOperationStatus.InFlight;
     }
 
-    private static EmailSendResult Classify(RequestFailedException exception)
+    private static EmailSendOutcome Classify(RequestFailedException exception)
     {
-        string errorKind = ErrorKind(exception);
         if (exception.Status == 0 || exception.Status >= 500)
         {
-            return new EmailAmbiguous(errorKind);
+            return EmailSendOutcome.Ambiguous;
         }
 
         if (exception.Status is 408 or 429)
         {
-            return new EmailTransientFailure(errorKind);
+            return EmailSendOutcome.TransientFailure;
         }
 
-        return new EmailTerminalFailure(errorKind);
+        return EmailSendOutcome.TerminalFailure;
     }
 
     private static string ErrorKind(RequestFailedException exception)

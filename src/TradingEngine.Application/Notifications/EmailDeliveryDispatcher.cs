@@ -72,78 +72,74 @@ public sealed class EmailDeliveryDispatcher
             operationId,
             cancellationToken);
 
-        NotificationStatus unresolvedStatus = claim.Status == NotificationStatus.Submitted
-            ? NotificationStatus.Submitted
-            : NotificationStatus.Ambiguous;
+        bool acknowledged = claim.Status == NotificationStatus.Submitted;
 
-        return probe switch
+        switch (probe.Status)
         {
-            EmailOperationSucceeded succeeded => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Sent,
-                NotificationAttemptOutcome.ResolvedSucceeded,
-                null,
-                operationId,
-                succeeded.ProviderStatus,
-                DispatchItemOutcome.Sent,
-                cancellationToken),
+            case EmailOperationStatus.Succeeded:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Sent,
+                    NotificationAttemptOutcome.ResolvedSucceeded,
+                    null,
+                    operationId,
+                    probe.ProviderStatus,
+                    DispatchItemOutcome.Sent,
+                    cancellationToken);
 
-            EmailOperationRejected rejected => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Failed,
-                NotificationAttemptOutcome.ResolvedRejected,
-                rejected.ErrorKind,
-                operationId,
-                rejected.ProviderStatus,
-                DispatchItemOutcome.Failed,
-                cancellationToken),
+            case EmailOperationStatus.Rejected:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Failed,
+                    NotificationAttemptOutcome.ResolvedRejected,
+                    probe.ErrorKind,
+                    operationId,
+                    probe.ProviderStatus,
+                    DispatchItemOutcome.Failed,
+                    cancellationToken);
 
-            EmailOperationUnknown => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                unresolvedStatus,
-                NotificationAttemptOutcome.Unresolved,
-                "operation_unknown",
-                operationId,
-                null,
-                DispatchItemOutcome.Ambiguous,
-                cancellationToken),
+            case EmailOperationStatus.Unknown:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    acknowledged
+                        ? NotificationStatus.Submitted
+                        : NotificationStatus.Ambiguous,
+                    NotificationAttemptOutcome.Unresolved,
+                    probe.ErrorKind ?? "operation_unknown",
+                    operationId,
+                    probe.ProviderStatus,
+                    DispatchItemOutcome.Ambiguous,
+                    cancellationToken);
 
-            EmailOperationInFlight inFlight => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Submitted,
-                NotificationAttemptOutcome.Unresolved,
-                null,
-                null,
-                inFlight.ProviderStatus,
-                DispatchItemOutcome.InFlight,
-                cancellationToken),
+            case EmailOperationStatus.InFlight:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Submitted,
+                    NotificationAttemptOutcome.Unresolved,
+                    null,
+                    null,
+                    probe.ProviderStatus,
+                    DispatchItemOutcome.InFlight,
+                    cancellationToken);
 
-            EmailProbeFailed failed => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                unresolvedStatus,
-                NotificationAttemptOutcome.Unresolved,
-                failed.ErrorKind,
-                null,
-                failed.ProviderStatus,
-                DispatchItemOutcome.Ambiguous,
-                cancellationToken),
-
-            null => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                unresolvedStatus,
-                NotificationAttemptOutcome.Unresolved,
-                "invalid_probe_result",
-                null,
-                null,
-                DispatchItemOutcome.Ambiguous,
-                cancellationToken)
-        };
+            default:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    acknowledged
+                        ? NotificationStatus.Submitted
+                        : NotificationStatus.Ambiguous,
+                    NotificationAttemptOutcome.Unresolved,
+                    probe.ErrorKind ?? probe.ProviderStatus ?? "in_flight",
+                    null,
+                    probe.ProviderStatus,
+                    DispatchItemOutcome.Ambiguous,
+                    cancellationToken);
+        }
     }
 
     private async Task<EmailDispatchResult> SubmitAsync(
@@ -199,66 +195,65 @@ public sealed class EmailDeliveryDispatcher
         catch (OperationCanceledException) when (
             cancellationToken.IsCancellationRequested is false)
         {
-            send = new EmailAmbiguous("timeout");
+            send = new EmailSendResult(
+                EmailSendOutcome.Ambiguous,
+                null,
+                "timeout");
         }
 
-        return send switch
+        string operationId = send.ProviderOperationId
+            ?? delivery.Id.ToString("D");
+
+        switch (send.Outcome)
         {
-            EmailAccepted accepted => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Submitted,
-                NotificationAttemptOutcome.Submitted,
-                null,
-                accepted.ProviderOperationId ?? delivery.Id.ToString("D"),
-                null,
-                DispatchItemOutcome.Submitted,
-                cancellationToken),
+            case EmailSendOutcome.Accepted:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Submitted,
+                    NotificationAttemptOutcome.Submitted,
+                    null,
+                    operationId,
+                    null,
+                    DispatchItemOutcome.Submitted,
+                    cancellationToken);
 
-            EmailTransientFailure transient => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Pending,
-                NotificationAttemptOutcome.Failed,
-                transient.ErrorKind,
-                null,
-                null,
-                DispatchItemOutcome.RetryPending,
-                cancellationToken),
+            case EmailSendOutcome.TransientFailure:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Pending,
+                    NotificationAttemptOutcome.Failed,
+                    send.ErrorKind,
+                    null,
+                    null,
+                    DispatchItemOutcome.RetryPending,
+                    cancellationToken);
 
-            EmailTerminalFailure terminal => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Failed,
-                NotificationAttemptOutcome.Failed,
-                terminal.ErrorKind,
-                null,
-                null,
-                DispatchItemOutcome.Failed,
-                cancellationToken),
+            case EmailSendOutcome.TerminalFailure:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Failed,
+                    NotificationAttemptOutcome.Failed,
+                    send.ErrorKind,
+                    null,
+                    null,
+                    DispatchItemOutcome.Failed,
+                    cancellationToken);
 
-            EmailAmbiguous ambiguous => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Ambiguous,
-                NotificationAttemptOutcome.Ambiguous,
-                ambiguous.ErrorKind,
-                ambiguous.ProviderOperationId ?? delivery.Id.ToString("D"),
-                null,
-                DispatchItemOutcome.Ambiguous,
-                cancellationToken),
-
-            null => await RecordAndMapAsync(
-                delivery,
-                claimToken,
-                NotificationStatus.Ambiguous,
-                NotificationAttemptOutcome.Ambiguous,
-                "invalid_send_result",
-                delivery.Id.ToString("D"),
-                null,
-                DispatchItemOutcome.Ambiguous,
-                cancellationToken)
-        };
+            default:
+                return await RecordAndMapAsync(
+                    delivery,
+                    claimToken,
+                    NotificationStatus.Ambiguous,
+                    NotificationAttemptOutcome.Ambiguous,
+                    send.ErrorKind,
+                    operationId,
+                    null,
+                    DispatchItemOutcome.Ambiguous,
+                    cancellationToken);
+        }
     }
 
     private async Task<EmailDispatchResult> RecordAndMapAsync(
