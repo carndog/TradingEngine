@@ -1,4 +1,3 @@
-using NodaTime;
 using TradingEngine.Application.Listings;
 using TradingEngine.Application.MarketData;
 using TradingEngine.Application.Tests.Listings;
@@ -11,15 +10,13 @@ namespace TradingEngine.Application.Tests.WatchedInstruments.Status;
 [TestFixture]
 public sealed class ListingStatusEvaluatorTests
 {
-    private static readonly Instant Now = Instant.FromUtc(2026, 1, 2, 9, 30);
-
     [Test]
     public async Task EvaluateAsync_WhenPersistedListingExists_ReturnsConfirmed()
     {
-        ListingConfigurationSnapshot persisted = CreatePersisted("GBP");
+        ListingConfigurationSnapshot persisted = StubNativeQuoteUnitMap.CreatePersisted("GBP");
         StubNativeQuoteUnitMap quoteUnits = new()
         {
-            Result = new NativeQuoteUnitResolution("GBP", persisted, "GBP", false)
+            Result = NativeQuoteUnitResolution.FromSources(persisted, "GBP")
         };
         ListingStatusEvaluator evaluator = new(quoteUnits);
 
@@ -48,10 +45,7 @@ public sealed class ListingStatusEvaluatorTests
     [Test]
     public async Task EvaluateAsync_WhenOnlyDeploymentMappingExists_ReturnsDeployment()
     {
-        StubNativeQuoteUnitMap quoteUnits = new()
-        {
-            Result = new NativeQuoteUnitResolution("GBP", null, "GBP", false)
-        };
+        StubNativeQuoteUnitMap quoteUnits = StubNativeQuoteUnitMap.Configured("GBP");
         ListingStatusEvaluator evaluator = new(quoteUnits);
 
         Result<ListingStatusInfo> result = await evaluator.EvaluateAsync(
@@ -97,10 +91,10 @@ public sealed class ListingStatusEvaluatorTests
     [Test]
     public async Task EvaluateAsync_WhenSourcesConflict_ReturnsConflict()
     {
-        ListingConfigurationSnapshot persisted = CreatePersisted("USD");
+        ListingConfigurationSnapshot persisted = StubNativeQuoteUnitMap.CreatePersisted("USD");
         StubNativeQuoteUnitMap quoteUnits = new()
         {
-            Result = new NativeQuoteUnitResolution(null, persisted, "GBP", true)
+            Result = NativeQuoteUnitResolution.FromSources(persisted, "GBP")
         };
         ListingStatusEvaluator evaluator = new(quoteUnits);
 
@@ -113,11 +107,24 @@ public sealed class ListingStatusEvaluatorTests
         Assert.Multiple(() =>
         {
             Assert.That(result.Value.UnitState, Is.EqualTo(ListingUnitState.Conflict));
+            Assert.That(result.Value.DeploymentConfigured, Is.True);
+            Assert.That(result.Value.Listing, Is.SameAs(persisted.Listing));
+            Assert.That(result.Value.ConcurrencyToken, Is.EqualTo(persisted.ConcurrencyToken));
             Assert.That(result.Value.NativeQuoteCurrency, Is.EqualTo("USD"));
             Assert.That(
                 result.Value.UnitSource,
                 Is.EqualTo(ListingUnitSource.Administrator));
         });
+    }
+
+    [Test]
+    public async Task EvaluateAsync_DefaultUnitResolution_ReturnsProviderUnavailable()
+    {
+        ListingStatusEvaluator evaluator = new(StubNativeQuoteUnitMap.WithDefaultResolution());
+
+        Result<ListingStatusInfo> result = await evaluator.EvaluateAsync("XTEST", "DEMO-2", CancellationToken.None);
+
+        Assert.That(result.Error.Code, Is.EqualTo(MarketDataErrors.ProviderUnavailable.Code));
     }
 
     [Test]
@@ -141,24 +148,5 @@ public sealed class ListingStatusEvaluatorTests
                 result.Error,
                 Is.EqualTo(MarketDataErrors.QuoteCurrencyUnconfigured));
         });
-    }
-
-    private static ListingConfigurationSnapshot CreatePersisted(string unit)
-    {
-        InstrumentListing listing = InstrumentListing.Restore(
-            "XTEST",
-            "DEMO-2",
-            "eToro",
-            4242,
-            "DEMO-2",
-            "Test Exchange",
-            "Demo Two",
-            unit,
-            ListingUnitSource.Administrator,
-            "test-admin",
-            Now,
-            Now).Value;
-
-        return new ListingConfigurationSnapshot(listing, [9, 9, 9, 9]);
     }
 }

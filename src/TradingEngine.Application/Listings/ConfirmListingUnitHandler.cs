@@ -109,18 +109,12 @@ public sealed class ConfirmListingUnitHandler
             return sources.Error;
         }
 
-        if (sources.Value.SourceConflict)
+        Error? error = sources.Value.CheckSources(effectiveUnit);
+        if (error is not null)
         {
-            return SourceConflictError(instrument, sources.Value);
-        }
-
-        if (sources.Value.DeploymentCurrency is not null
-            && string.Equals(
-                sources.Value.DeploymentCurrency,
-                effectiveUnit,
-                StringComparison.Ordinal) is false)
-        {
-            return SourceConflictError(instrument, sources.Value);
+            return error
+                .WithExtension("exchange", instrument.Exchange)
+                .WithExtension("symbol", instrument.Symbol);
         }
 
         Instant confirmedAt = PersistedInstant.Require(
@@ -164,16 +158,5 @@ public sealed class ConfirmListingUnitHandler
             ResolutionState = ListingResolutionState.Resolved,
             ResolutionDetailCode = null
         };
-    }
-
-    private static Error SourceConflictError(
-        WatchedInstrument instrument,
-        NativeQuoteUnitResolution resolution)
-    {
-        return MarketDataErrors.QuoteCurrencySourceConflict
-            .WithExtension("exchange", instrument.Exchange)
-            .WithExtension("symbol", instrument.Symbol)
-            .WithExtension("persistedCurrency", resolution.Persisted?.Listing.NativeQuoteCurrency)
-            .WithExtension("deploymentCurrency", resolution.DeploymentCurrency);
     }
 }

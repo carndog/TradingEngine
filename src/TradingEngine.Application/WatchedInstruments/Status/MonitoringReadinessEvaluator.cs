@@ -40,36 +40,11 @@ public sealed class MonitoringReadinessEvaluator
             return resolved.Error;
         }
 
-        NativeQuoteUnitResolution resolution = resolved.Value;
-        if (resolution.SourceConflict)
+        Error? error = resolved.Value.CheckCurrency(
+            exchange, symbol, quoteCurrency, StringComparison.Ordinal, pendingNativeQuoteCurrency);
+        if (error is not null)
         {
-            return MarketDataErrors.QuoteCurrencySourceConflict
-                .WithExtension("exchange", exchange)
-                .WithExtension("symbol", symbol)
-                .WithExtension("persistedCurrency", resolution.Persisted?.Listing.NativeQuoteCurrency)
-                .WithExtension("deploymentCurrency", resolution.DeploymentCurrency);
-        }
-
-        string? nativeQuoteCurrency =
-            pendingNativeQuoteCurrency ?? resolution.NativeQuoteCurrency;
-        if (nativeQuoteCurrency is null)
-        {
-            return MarketDataErrors.QuoteCurrencyUnconfigured
-                .WithExtension("exchange", exchange)
-                .WithExtension("symbol", symbol)
-                .WithExtension("requestedCurrency", quoteCurrency);
-        }
-
-        if (string.Equals(
-                nativeQuoteCurrency,
-                quoteCurrency,
-                StringComparison.Ordinal) is false)
-        {
-            return MarketDataErrors.QuoteCurrencyConflict
-                .WithExtension("exchange", exchange)
-                .WithExtension("symbol", symbol)
-                .WithExtension("providerCurrency", resolution.NativeQuoteCurrency)
-                .WithExtension("requestedCurrency", quoteCurrency);
+            return error;
         }
 
         MarketSessionDecision decision = _sessionPolicy.GetDecision(exchange, _clock.GetCurrentInstant());

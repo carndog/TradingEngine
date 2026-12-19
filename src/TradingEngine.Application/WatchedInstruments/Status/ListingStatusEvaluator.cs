@@ -29,6 +29,11 @@ public sealed class ListingStatusEvaluator
             return resolved.Error;
         }
 
+        if (resolved.Value is null)
+        {
+            return MarketDataErrors.ProviderUnavailable;
+        }
+
         return Compose(resolved.Value, null, null);
     }
 
@@ -37,12 +42,21 @@ public sealed class ListingStatusEvaluator
         ListingResolutionState? resolutionState,
         string? resolutionDetailCode)
     {
-        InstrumentListing? listing = resolution.Persisted?.Listing;
-        byte[]? token = resolution.Persisted?.ConcurrencyToken;
-        bool deploymentConfigured = resolution.DeploymentCurrency is not null;
+        (ListingUnitState unitState, ListingConfigurationSnapshot? persisted, string? deploymentCurrency) =
+            resolution switch
+            {
+                ConfiguredQuoteUnit { Persisted: not null } unit =>
+                    (ListingUnitState.Confirmed, unit.Persisted, unit.DeploymentCurrency),
+                ConfiguredQuoteUnit unit => (ListingUnitState.Deployment, null, unit.DeploymentCurrency),
+                UnconfiguredQuoteUnit => (ListingUnitState.Unconfirmed, null, null),
+                QuoteUnitSourceConflict conflict =>
+                    (ListingUnitState.Conflict, conflict.Persisted, conflict.DeploymentCurrency),
+                null => throw new ArgumentException("The quote unit resolution is empty.", nameof(resolution))
+            };
 
-        ListingUnitState unitState = ResolveUnitState(resolution);
-        string? nativeUnit = listing?.NativeQuoteCurrency ?? resolution.DeploymentCurrency;
+        InstrumentListing? listing = persisted?.Listing;
+        bool deploymentConfigured = deploymentCurrency is not null;
+        string? nativeUnit = listing?.NativeQuoteCurrency ?? deploymentCurrency;
         ListingUnitSource? source = listing?.Source
             ?? (deploymentConfigured ? ListingUnitSource.Deployment : null);
 
@@ -52,7 +66,7 @@ public sealed class ListingStatusEvaluator
             source,
             deploymentConfigured,
             listing,
-            token,
+            persisted?.ConcurrencyToken,
             resolutionState,
             resolutionDetailCode);
     }
@@ -75,25 +89,5 @@ public sealed class ListingStatusEvaluator
         }
 
         return ListingResolutionState.Unavailable;
-    }
-
-    private static ListingUnitState ResolveUnitState(NativeQuoteUnitResolution resolution)
-    {
-        if (resolution.SourceConflict)
-        {
-            return ListingUnitState.Conflict;
-        }
-
-        if (resolution.Persisted is not null)
-        {
-            return ListingUnitState.Confirmed;
-        }
-
-        if (resolution.DeploymentCurrency is not null)
-        {
-            return ListingUnitState.Deployment;
-        }
-
-        return ListingUnitState.Unconfirmed;
     }
 }

@@ -2,8 +2,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TradingEngine.Api.IntegrationTests.MonitoringRules;
+using TradingEngine.Api.RateLimiting;
 using TradingEngine.Contracts.MonitoringRules;
 using static TradingEngine.Api.IntegrationTests.MonitoringRules.MonitoringRuleApiHost;
 
@@ -498,18 +501,22 @@ public sealed class AdministrationRateLimitingTests
         });
     }
 
-    [Test]
-    public void Host_WithWriteLimitAboveReadLimit_FailsStartupValidation()
+    [TestCase(1, 2, 4, nameof(ApiRateLimitOptions.WritePermitLimit))]
+    [TestCase(5, 5, 0, nameof(ApiRateLimitOptions.ConcurrencyPermitLimit))]
+    public async Task StartAsync_WithInvalidRateLimits_RejectsTheInvalidSetting(
+        int read,
+        int write,
+        int concurrency,
+        string invalidSetting)
     {
-        Assert.Throws<OptionsValidationException>(
-            () => _ = new MonitoringRuleApiHost(Limits(read: 1, write: 2)));
-    }
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.Configuration.AddInMemoryCollection(Limits(read, write, concurrency));
+        builder.Services.AddApiRateLimiting(builder.Configuration);
+        using IHost host = builder.Build();
 
-    [Test]
-    public void Host_WithZeroConcurrencyLimit_FailsStartupValidation()
-    {
-        Assert.Throws<OptionsValidationException>(
-            () => _ = new MonitoringRuleApiHost(Limits(read: 5, concurrency: 0)));
+        await Assert.ThatAsync(
+            () => host.StartAsync(),
+            Throws.TypeOf<OptionsValidationException>().With.Message.Contains(invalidSetting));
     }
 
     private static async Task WaitForAsync(Func<bool> condition)

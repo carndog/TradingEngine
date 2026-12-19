@@ -103,14 +103,21 @@ public sealed class VerifyInstrumentHandler
                 return result with { ReadinessDetailCode = sources.Error.Code };
             }
 
-            string? nativeUnit = resolved.Value.NativeQuoteCurrency ?? sources.Value.NativeQuoteCurrency;
-            if (sources.Value.SourceConflict
-                || (resolved.Value.NativeQuoteCurrency is not null && sources.Value.NativeQuoteCurrency is not null
-                    && resolved.Value.NativeQuoteCurrency != sources.Value.NativeQuoteCurrency))
+            string? providerUnit = resolved.Value.NativeQuoteCurrency;
+            Error? unitError = sources.Value switch
             {
-                return result with { ReadinessDetailCode = MarketDataErrors.QuoteCurrencySourceConflict.Code };
+                QuoteUnitSourceConflict => MarketDataErrors.QuoteCurrencySourceConflict,
+                ConfiguredQuoteUnit configured when providerUnit is not null
+                    && configured.NativeQuoteCurrency != providerUnit => MarketDataErrors.QuoteCurrencySourceConflict,
+                ConfiguredQuoteUnit or UnconfiguredQuoteUnit => null,
+                null => MarketDataErrors.ProviderUnavailable
+            };
+            if (unitError is not null)
+            {
+                return result with { ReadinessDetailCode = unitError.Code };
             }
 
+            string? nativeUnit = sources.Value is ConfiguredQuoteUnit unit ? unit.NativeQuoteCurrency : providerUnit;
             result = result with { NativeQuoteCurrency = nativeUnit };
             if (identity.QuoteCurrency.Length == 0 && nativeUnit is not null)
             {

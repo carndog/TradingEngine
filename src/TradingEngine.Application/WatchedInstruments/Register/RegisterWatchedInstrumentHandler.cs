@@ -100,10 +100,10 @@ public sealed class RegisterWatchedInstrumentHandler
             return sources.Error;
         }
 
-        NativeQuoteUnitResolution resolution = sources.Value;
-        if (resolution.SourceConflict)
+        Error? sourceError = sources.Value.CheckSources();
+        if (sourceError is not null)
         {
-            return SourceConflictError(resolution);
+            return sourceError;
         }
 
         if (listing?.NativeQuoteCurrency is not null
@@ -120,27 +120,23 @@ public sealed class RegisterWatchedInstrumentHandler
         }
 
         string? effectiveUnit = listing?.NativeQuoteCurrency ?? adminUnit?.Value;
+        ConfiguredQuoteUnit? configured = sources.Value is ConfiguredQuoteUnit unit ? unit : null;
         if (effectiveUnit is not null
-            && resolution.DeploymentCurrency is not null
-            && string.Equals(
-                resolution.DeploymentCurrency,
-                effectiveUnit,
-                StringComparison.Ordinal) is false)
+            && configured?.DeploymentCurrency is string deploymentCurrency
+            && deploymentCurrency != effectiveUnit)
         {
-            return SourceConflictError(resolution);
+            return QuoteUnitSourceConflict.CreateError(configured.Persisted, deploymentCurrency);
         }
 
+        ListingConfigurationSnapshot? persisted = configured?.Persisted;
         if (effectiveUnit is not null
-            && resolution.Persisted is not null
-            && string.Equals(
-                resolution.Persisted.Listing.NativeQuoteCurrency,
-                effectiveUnit,
-                StringComparison.Ordinal) is false)
+            && persisted is not null
+            && persisted.Listing.NativeQuoteCurrency != effectiveUnit)
         {
             return InstrumentListingErrors.UnitConflict
                 .WithExtension("exchange", fields.Value.Exchange)
                 .WithExtension("symbol", fields.Value.Symbol)
-                .WithExtension("confirmedCurrency", resolution.Persisted.Listing.NativeQuoteCurrency)
+                .WithExtension("confirmedCurrency", persisted.Listing.NativeQuoteCurrency)
                 .WithExtension("requestedCurrency", effectiveUnit);
         }
 
@@ -174,7 +170,7 @@ public sealed class RegisterWatchedInstrumentHandler
                     : ListingUnitSource.Administrator,
                 command.ConfirmedBy,
                 occurredAt);
-            listingToken = resolution.Persisted?.ConcurrencyToken;
+            listingToken = persisted?.ConcurrencyToken;
         }
 
         if (command.MonitoringState == MonitoringState.Monitored)
@@ -236,26 +232,15 @@ public sealed class RegisterWatchedInstrumentHandler
             return instrument.Error;
         }
 
-        ListingConfigurationSnapshot? persisted =
-            stored.Value.Listing ?? resolution.Persisted;
-        NativeQuoteUnitResolution finalResolution = new(
-            persisted?.Listing.NativeQuoteCurrency ?? resolution.DeploymentCurrency,
-            persisted,
-            resolution.DeploymentCurrency,
-            false);
+        NativeQuoteUnitResolution finalResolution = NativeQuoteUnitResolution.FromSources(
+            stored.Value.Listing ?? persisted,
+            configured?.DeploymentCurrency);
         ListingStatusInfo listingInfo = ListingStatusEvaluator.Compose(
             finalResolution,
             resolutionState,
             resolutionDetail);
 
         return new WatchedInstrumentRegistrationOutcome(instrument.Value, listingInfo);
-    }
-
-    private static Error SourceConflictError(NativeQuoteUnitResolution resolution)
-    {
-        return MarketDataErrors.QuoteCurrencySourceConflict
-            .WithExtension("persistedCurrency", resolution.Persisted?.Listing.NativeQuoteCurrency)
-            .WithExtension("deploymentCurrency", resolution.DeploymentCurrency);
     }
 
     private static Error QuoteCurrencyConflict(

@@ -834,45 +834,20 @@ public sealed class EToroMarketDataProvider : IMarketDataProvider
             return resolved.Error;
         }
 
-        NativeQuoteUnitResolution resolution = resolved.Value;
-        if (resolution.SourceConflict)
+        Error? error = resolved.Value.CheckCurrency(
+            instrument.Exchange, instrument.Symbol, instrument.QuoteCurrency, StringComparison.OrdinalIgnoreCase);
+        if (error is null && resolved.Value is ConfiguredQuoteUnit configured)
         {
-            return MarketDataErrors.QuoteCurrencySourceConflict
-                .WithExtension("exchange", instrument.Exchange)
-                .WithExtension("symbol", instrument.Symbol)
-                .WithExtension("persistedCurrency", resolution.Persisted?.Listing.NativeQuoteCurrency)
-                .WithExtension("deploymentCurrency", resolution.DeploymentCurrency);
+            CachePersistedInstrument(instrument, configured.Persisted?.Listing);
         }
 
-        if (resolution.NativeQuoteCurrency is null)
-        {
-            return MarketDataErrors.QuoteCurrencyUnconfigured
-                .WithExtension("exchange", instrument.Exchange)
-                .WithExtension("symbol", instrument.Symbol)
-                .WithExtension("requestedCurrency", instrument.QuoteCurrency);
-        }
-
-        if (string.Equals(
-                resolution.NativeQuoteCurrency,
-                instrument.QuoteCurrency,
-                StringComparison.OrdinalIgnoreCase) is false)
-        {
-            return MarketDataErrors.QuoteCurrencyConflict
-                .WithExtension("exchange", instrument.Exchange)
-                .WithExtension("symbol", instrument.Symbol)
-                .WithExtension("requestedCurrency", instrument.QuoteCurrency)
-                .WithExtension("providerCurrency", resolution.NativeQuoteCurrency);
-        }
-
-        CachePersistedInstrument(instrument, resolution);
-        return null;
+        return error;
     }
 
     private void CachePersistedInstrument(
         MarketInstrumentIdentity instrument,
-        NativeQuoteUnitResolution resolution)
+        Domain.Instruments.InstrumentListing? listing)
     {
-        Domain.Instruments.InstrumentListing? listing = resolution.Persisted?.Listing;
         if (listing is null
             || string.Equals(listing.Provider, ProviderName, StringComparison.OrdinalIgnoreCase) is false
             || string.Equals(listing.Exchange, instrument.Exchange, StringComparison.OrdinalIgnoreCase) is false
