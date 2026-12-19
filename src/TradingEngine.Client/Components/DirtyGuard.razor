@@ -11,9 +11,7 @@
     {
         if (IsDirty())
         {
-            bool confirmed = await JS.InvokeAsync<bool>(
-                "confirm",
-                "You have unsaved changes. Leave this page and discard them?");
+            bool confirmed = await JS.ConfirmAsync("You have unsaved changes. Leave this page and discard them?");
             if (confirmed is false)
             {
                 context.PreventNavigation();

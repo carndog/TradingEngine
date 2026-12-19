@@ -155,7 +155,7 @@ New rules created through `MonitoringRule.Create` always hold one committed revi
 
 ## Prerequisites
 
-- .NET 10 SDK (see `global.json`).
+- .NET 11 SDK (see `global.json`).
 - The repository-local EF Core tool manifest. Restore it once from the repository root:
 
 ```bash

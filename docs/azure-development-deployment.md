@@ -11,7 +11,7 @@ Azure SQL infrastructure (a logical server and a free-offer serverless database)
 - Azure CLI **2.48.1 or later**. SCM basic authentication is disabled on the Web App, so `az webapp deploy` must authenticate with Microsoft Entra; earlier CLI versions can fall back to basic credentials and fail.
 - Bicep CLI (`az bicep install` if `az bicep version` fails).
 - An Azure account with permission to create resource groups and App Service resources in the target subscription.
-- .NET 10 SDK for publishing the API.
+- .NET 11 SDK for publishing the API.
 
 ## Select and verify the subscription
 
@@ -41,7 +41,7 @@ Deleting the generated development resource group removes the App Service Plan a
 
 ## Verify the .NET Linux runtime
 
-Confirm that App Service offers the .NET 10 Linux runtime before deploying:
+Confirm that App Service offers the .NET 11 Linux runtime before deploying:
 
 ```powershell
 $runtimes = az webapp list-runtimes --os-type linux | ConvertFrom-Json
@@ -50,14 +50,18 @@ $runtimeConfigs = @($runtimes | ForEach-Object {
     if ($_ -is [string]) { $_ } else { $_.config }
 })
 
-if ('DOTNETCORE|10.0' -notin $runtimeConfigs) {
-    throw 'DOTNETCORE|10.0 is not available.'
+if (-not ($runtimeConfigs -match '^(DOTNET|DOTNETCORE)[:|]11(\.0)?$')) {
+    throw '.NET 11 is not available.'
 }
 ```
 
-Current Azure CLI versions return structured objects from `list-runtimes`; older supported versions may return strings. The check above handles both formats.
+The CLI may return strings or objects with a `config` field. The check accepts both the current and legacy .NET runtime names. Stop if .NET 11 is unavailable.
 
-The template sets `linuxFxVersion` to `DOTNETCORE|10.0`. If the runtime is not listed, stop and raise it with Jason rather than silently targeting another .NET version.
+### First .NET 11 deployment
+
+Development infrastructure sets `linuxFxVersion` to `dotnet|11`. The app workflow waits for that setting before deploying the framework-dependent package. Allow for a brief interruption while App Service switches runtimes. If the check times out, verify the infrastructure run and rerun the app deployment from the same commit. Check `/health`, `/version` and signed-in access to saved prices.
+
+For rollback, restore the previous Development runtime (`DOTNETCORE|10.0`) and redeploy the matching .NET 10 package together. This upgrade adds no migration. Production stays on .NET 10 until its runtime and release are upgraded together.
 
 ## Build and lint the Bicep
 
@@ -161,7 +165,7 @@ Note that an incremental Bicep deployment does not delete a resource merely beca
 ## Notes
 
 - The Web App name is generated with `uniqueString` so it is globally unique without committing subscription IDs or live identifiers.
-- The Web App runs the `DOTNETCORE|10.0` Linux runtime, matching the repository's .NET 10 target, with an explicit `appCommandLine` of `dotnet TradingEngine.Api.dll` so startup does not depend on platform entry-point detection for the published layout.
+- The Web App runs the `dotnet|11` Linux runtime, matching the repository's .NET 11 target, with an explicit `appCommandLine` of `dotnet TradingEngine.Api.dll` so startup does not depend on platform entry-point detection for the published layout.
 - HTTPS only, minimum TLS 1.2, FTPS disabled, `alwaysOn` enabled and `/health` configured as the App Service health-check path.
 - FTP and SCM basic publishing credentials are disabled; deployments must use Microsoft Entra authentication.
 - A system-assigned Managed Identity is enabled for Azure SQL access; its principal ID is exported as the `managedIdentityPrincipalId` deployment output. The contained-user bootstrap that maps it into the database is documented in the [operations runbook](azure-sql-operations-runbook.md) and runs once after the SQL deployment.

@@ -161,7 +161,7 @@ else
         if (_headingFocusPending && _loading is false && _fatal is null)
         {
             _headingFocusPending = false;
-            await JS.InvokeVoidAsync("teFocus", "h2");
+            await JS.TryUpdateUiAsync("teFocus", "h2");
         }
     }
 

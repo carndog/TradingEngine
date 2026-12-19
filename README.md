@@ -33,7 +33,7 @@ Large historical datasets may later use separate archive storage, but they are n
 
 ## Development
 
-The solution targets .NET 10 LTS and C# 14. The `global.json` accepts the latest installed .NET 10 feature band while excluding preview SDKs and .NET 11.
+The solution targets .NET 11 and C# 15. Install the .NET 11 SDK (11.0.101 or later). `global.json` selects the latest installed stable .NET 11 feature band.
 
 From the repository root:
 

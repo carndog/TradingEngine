@@ -146,6 +146,8 @@ jobs:
         run: test -n "$PROBE_KEY"
       - name: Verify production app target
         run: bash .github/scripts/production-target.sh app
+      - name: Verify Production .NET runtime matches the package
+        run: python3 .github/scripts/production-runtime.py
       - name: Deploy tested package and await platform startup
         run: az webapp deploy --resource-group "$RESOURCE_GROUP" --name "$AZURE_WEBAPP_NAME" --src-path ./deploy/api.zip --type zip --async false --track-status true --timeout 900000 --output none
       - name: Verify serving release and database access

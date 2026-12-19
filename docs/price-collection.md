@@ -178,7 +178,7 @@ Session definition shape:
 
 Development runs as a manual test environment. The development parameter file sets `suspendBackgroundWorkers` to `true`. This disables automatic collection, recommendations and email dispatch. It also omits the weekly deployment identity so the scheduler cannot poll or update schedules. Interactive pages and saved history remain available. Application deployments preserve the current App Service settings. Infrastructure deployments reapply these defaults.
 
-**Host:** the timer runs in the same `TradingEngine.Api` App Service (`app-tradingengine-dev-*`, B1 plan, `DOTNETCORE|10.0`, `alwaysOn` enabled — required for the `BackgroundService` to keep ticking).
+**Host:** the timer runs in the same `TradingEngine.Api` App Service (`app-tradingengine-dev-*`, B1 plan, `dotnet|11`, `alwaysOn` enabled — required for the `BackgroundService` to keep ticking).
 
 **Enable:**
 

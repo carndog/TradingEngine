@@ -2,6 +2,7 @@ using System.Net;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
 using TradingEngine.Client.Models;
 using TradingEngine.Client.Pages;
 using TradingEngine.Client.Services;
@@ -445,8 +446,9 @@ public sealed class InstrumentDetailPageTests
         });
     }
 
-    [Test]
-    public async Task BeginApply_WhenPendingHasInput_KeepsExistingPendingAction()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task BeginApply_DiscardDeclinedOrUnavailable_KeepsExistingPendingAction(bool confirmationFails)
     {
         ManualUiClock clock = new(DateTimeOffset.Parse("2026-10-05T09:00:00Z"));
         StubHttpMessageHandler handler = new();
@@ -472,10 +474,16 @@ public sealed class InstrumentDetailPageTests
             () => cut.Find("input[aria-label='Effective from UTC']")
                 .Change("2030-01-02T00:00:00"));
 
+        if (confirmationFails)
+        {
+            ctx.JSInterop.Setup<bool>("confirm", _ => true).SetException(new JSException("Confirmation unavailable"));
+        }
+
         await cut.InvokeAsync(() => cut.Instance.BeginApply(other));
 
         Assert.Multiple(() =>
         {
+            Assert.That(ctx.JSInterop.Invocations.Count(i => i.Identifier == "confirm"), Is.EqualTo(1));
             Assert.That(
                 cut.Instance.ActivePending!.Kind,
                 Is.EqualTo(PendingActionKind.Schedule));

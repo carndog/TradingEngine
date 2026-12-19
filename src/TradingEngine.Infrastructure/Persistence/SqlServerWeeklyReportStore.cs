@@ -288,13 +288,13 @@ public sealed class SqlServerWeeklyReportStore(TradingEngineDbContext context) :
     private Task<WeeklyReportScheduleRow?> LockScheduleAsync(string key, CancellationToken cancellationToken)
     {
         return context.WeeklyReportSchedules
-            .FromSqlInterpolated($"SELECT * FROM WeeklyReportSchedules WITH (UPDLOCK, HOLDLOCK) WHERE SubscriptionKey = {key}")
+            .FromSql($"SELECT * FROM WeeklyReportSchedules WITH (UPDLOCK, HOLDLOCK) WHERE SubscriptionKey = {key}")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
     }
 
     private Task<WeeklyReportRow?> LockReportAsync(Guid id, CancellationToken cancellationToken)
     {
-        return context.WeeklyReports.FromSqlInterpolated($"SELECT * FROM WeeklyReports WITH (UPDLOCK, HOLDLOCK) WHERE Id = {id}")
+        return context.WeeklyReports.FromSql($"SELECT * FROM WeeklyReports WITH (UPDLOCK, HOLDLOCK) WHERE Id = {id}")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
     }
 
