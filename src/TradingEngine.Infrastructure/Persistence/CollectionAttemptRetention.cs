@@ -15,8 +15,22 @@ public sealed class CollectionAttemptRetention(string connectionString)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(batchLimit);
         SqlConnectionStringBuilder settings = new(connectionString) { Pooling = false };
+        if (settings.ConnectTimeout is > 0 and < 120)
+        {
+            settings.ConnectTimeout = 120;
+        }
+
         await using SqlConnection connection = new(settings.ConnectionString);
-        await connection.OpenAsync(cancellationToken);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+        }
+        catch (SqlException error)
+        {
+            error.Data["RetentionStage"] = "connect";
+            throw;
+        }
+
         await using SqlCommand command = connection.CreateCommand();
         command.CommandText = Sql;
         command.CommandTimeout = 1800;
