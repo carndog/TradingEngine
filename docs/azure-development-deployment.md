@@ -61,7 +61,7 @@ The CLI may return strings or objects with a `config` field. The check accepts b
 
 Development infrastructure sets `linuxFxVersion` to `dotnet|11`. The app workflow waits for that setting before deploying the framework-dependent package. Allow for a brief interruption while App Service switches runtimes. If the check times out, verify the infrastructure run and rerun the app deployment from the same commit. Check `/health`, `/version` and signed-in access to saved prices.
 
-For rollback, restore the previous Development runtime (`DOTNETCORE|10.0`) and redeploy the matching .NET 10 package together. This upgrade adds no migration. Production stays on .NET 10 until its runtime and release are upgraded together.
+Both environments target `dotnet|11`. Coordinate the first Production runtime switch with the verified .NET 11 app release after applying compatible migrations. Allow for a restart. For rollback, restore the previous runtime (`DOTNETCORE|10.0`) and redeploy the matching .NET 10 package together. Keep the additive index. Reconcile the template before any further infrastructure deployment.
 
 ## Build and lint the Bicep
 
