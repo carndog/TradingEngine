@@ -4,6 +4,7 @@ using NodaTime.Text;
 using TradingEngine.Application.Ports;
 using TradingEngine.Application.PriceCollection;
 using TradingEngine.Infrastructure.MarketSessions;
+using TradingEngine.Infrastructure.Persistence;
 
 namespace TradingEngine.Api.PriceCollection;
 
@@ -32,6 +33,15 @@ internal static class PriceCollectionServiceCollectionExtensions
         services.AddSingleton<IMarketSessionPolicy>(provider =>
             new CalendarMarketSessionPolicy(BuildSessions(options),
                 provider.GetRequiredService<IExchangeTradingCalendar>()));
+
+        if (configuration.GetValue("PriceCollection:AttemptRetentionEnabled", options.Enabled))
+        {
+            services.TryAddSingleton(TimeProvider.System);
+            services.AddSingleton(provider => new CollectionAttemptRetention(
+                provider.GetRequiredService<IConfiguration>().GetConnectionString("TradingEngine")
+                    ?? throw new InvalidOperationException("Trading Engine connection is missing.")));
+            services.AddHostedService<AttemptRetentionHostedService>();
+        }
 
         if (options.Enabled is false)
         {

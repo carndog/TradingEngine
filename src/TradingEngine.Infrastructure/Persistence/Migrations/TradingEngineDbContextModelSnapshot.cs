@@ -13,11 +13,13 @@ namespace TradingEngine.Infrastructure.Persistence.Migrations
     [DbContext(typeof(TradingEngineDbContext))]
     partial class TradingEngineDbContextModelSnapshot : ModelSnapshot
     {
+        public override string LastMigrationId => "20261229163947_LatestCollectionAttempt";
+
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "11.0.1")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -453,6 +455,10 @@ namespace TradingEngine.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("WatchedInstrumentId", "ScheduledFor")
                         .HasDatabaseName("IX_PriceCollectionAttempts_WatchedInstrumentId_ScheduledFor");
+
+                    b.HasIndex("WatchedInstrumentId", "RecordedAt", "ScheduledFor", "Id")
+                        .IsDescending(false, true, true, true)
+                        .HasDatabaseName("IX_PriceCollectionAttempts_Instrument_Latest");
 
                     b.ToTable("PriceCollectionAttempts", null, t =>
                         {

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using NodaTime;
@@ -54,24 +55,22 @@ public sealed class SqlServerPriceObservationStore : IPriceObservationStore
             return new Dictionary<Guid, PriceCollectionAttempt>();
         }
 
+        string requested = JsonSerializer.Serialize(instrumentIds.Distinct());
         List<PriceCollectionAttemptRow> rows = await _context.PriceCollectionAttempts
+            .FromSql($"""
+                SELECT latest.*
+                FROM OPENJSON({requested}) WITH (InstrumentId uniqueidentifier '$') AS requested
+                CROSS APPLY (
+                    SELECT TOP (1) a.*
+                    FROM dbo.PriceCollectionAttempts AS a
+                    WHERE a.WatchedInstrumentId = requested.InstrumentId
+                    ORDER BY a.RecordedAt DESC, a.ScheduledFor DESC, a.Id DESC
+                ) AS latest
+                """)
             .AsNoTracking()
-            .Where(row =>
-                instrumentIds.Contains(row.WatchedInstrumentId)
-                && _context.PriceCollectionAttempts
-                    .Where(candidate =>
-                        candidate.WatchedInstrumentId == row.WatchedInstrumentId)
-                    .Max(candidate => (Instant?)candidate.RecordedAt) == row.RecordedAt)
             .ToListAsync(cancellationToken);
 
-        return rows
-            .GroupBy(row => row.WatchedInstrumentId)
-            .ToDictionary(
-                group => group.Key,
-                group => group
-                    .OrderByDescending(row => row.ScheduledFor)
-                    .Select(MapAttempt)
-                    .First());
+        return rows.ToDictionary(row => row.WatchedInstrumentId, MapAttempt);
     }
 
     public async Task<bool> TryRecordObservationAndAttemptAsync(

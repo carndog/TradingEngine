@@ -87,7 +87,7 @@ Every processed instrument produces exactly one `PriceCollectionAttempts` row wi
 
 Each attempt also records `WatchedInstrumentId`, `ScheduledFor`, `AttemptedAt`, `RecordedAt`, the run's `InvocationId`, and where applicable `Provider`/`ProviderRequestId`.
 
-Attempts are append-only, but retry semantics are defined **per scheduled slot**: the latest stored attempt per instrument is read once per run, and a repeat poll inside the same slot does not write again when nothing changed. `SkippedMarketClosed` and `exchange_session_unconfigured` record once per slot, `Throttled` and `PriceUnavailable` additionally suppress the provider call entirely inside the same slot (one bounded retry sequence per slot), while `Failed` provider/storage attempts are retried on the next poll and append as they occur. The next eligible slot always collects fresh.
+During collection attempts are appended and retry semantics are defined **per scheduled slot**: the latest stored attempt per instrument is read once per run, and a repeat poll inside the same slot does not write again when nothing changed. `SkippedMarketClosed` and `exchange_session_unconfigured` record once per slot, `Throttled` and `PriceUnavailable` additionally suppress the provider call entirely inside the same slot (one bounded retry sequence per slot), while `Failed` provider/storage attempts are retried on the next poll and append as they occur. The next eligible slot always collects fresh.
 
 `Failed` `ErrorCode` values:
 
@@ -136,6 +136,34 @@ Migration `20261114133340_ListingConfigurations` adds the listing table below; e
 | `InvocationId` | Run correlation |
 
 `PriceCollectionAttempts` mirrors the outcome model above. All absolute times are `datetime2(7)`.
+
+### Attempt retention and latest status
+
+The collector appends attempts. A separate worker runs at host startup and every 24 hours. Set `PriceCollection__AttemptRetentionEnabled=false` and restart to disable it independently. If omitted, it follows `PriceCollection:Enabled`. The worker uses one UTC cutoff per run and keeps all attempts recorded in the last 30 days, including the exact boundary. For an inactive instrument the latest row survives even when older. Both cleanup and lookup order by `RecordedAt`, `ScheduledFor` and `Id`, all descending. The permanent `PriceObservations` archive is independent. Older prices need not have matching diagnostic rows.
+
+1. Confirm the target, available data and log space, a point-in-time recovery window, and an observation baseline before rollout. Apply the additive `LatestCollectionAttempt` migration with the migration identity before deploying the new reader. Budget space for index creation and growth. The index adds one entry per attempt and extra work on inserts and deletes. Use a low-traffic window.
+2. For a read-only preview, prepend the following declarations to [the SQL batch](../src/TradingEngine.Infrastructure/Persistence/RetainCollectionAttempts.sql) and run together on a dedicated connection outside a transaction. A zero limit only stages candidate IDs in tempdb. Review eligibility before enabling cleanup.
+
+   ```sql
+   DECLARE @Cutoff datetime2(7) = DATEADD(day, -30, SYSUTCDATETIME());
+   DECLARE @BatchLimit int = 0;
+   ```
+3. A session application lock excludes other retention workers. The daily run selects expired IDs once and commits up to 1,000 batches of 1,000 attempts, pausing between batches. Inserts may continue. A new latest row can leave one extra older row until the next run. Cancellation or failure closes the dedicated connection. Completed batches stay committed. Restarting recomputes candidates. Monitor summary logs for cutoff, removed count, remaining backlog, elapsed time and failures. Check for a persistent backlog or missing daily summaries.
+4. Compare observation IDs and values against the baseline, verify fresh quotes and retry behaviour, and compare Query Store reads and CPU over similar collection windows. Monitor used database pages separately from allocated file size. Price history continues growing. Retention alone cannot guarantee a fixed storage footprint.
+5. To recover accidentally expired attempts, disable cleanup, restore the pre-run point to a separate database and reconcile missing attempt IDs under an approved recovery plan. Preserve newer writes. Rolling back the app or index alone cannot restore deleted attempts.
+
+#### Synthetic SQL comparison
+
+Local SQL Server, 500 requested instruments, uniform history, the same pre-cleanup rows and projected payload in each pair. The baseline used the correlated maximum with the existing slot and invocation indexes. The new query used one JSON parameter and ordered `CROSS APPLY TOP (1)` seeks. All 500 results matched in both directions at each size. One instrumented run with actual plans gave these measurements, including result materialisation. Timings vary by hardware and cache.
+
+| Attempts | Lookup | Logical reads | CPU ms | Elapsed ms |
+| ---: | --- | ---: | ---: | ---: |
+| 2,000,000 | Baseline | 6,422,652 | 5,793 | 5,814 |
+| 2,000,000 | Ordered | 7,477 | 8 | 8 |
+| 4,000,000 | Baseline | 17,089,539 | 11,597 | 11,603 |
+| 4,000,000 | Ordered | 8,525 | 8 | 9 |
+
+The baseline plan used a sort and segment over the matching history. The ordered plan used nested loops with a top, index seek and clustered lookup. The additional index used about 106 MiB and 211 MiB respectively immediately after creation. Allow for lower page density as data changes.
 
 ## Configuration
 
@@ -268,7 +296,7 @@ WHERE o.WatchedInstrumentId = @instrumentId
 ORDER BY o.ScheduledFor DESC;
 ```
 
-Consecutive `ScheduledFor` rows differ by the effective sampling interval; identical `Bid`/`Ask` across the two rows is expected when the price is unchanged. Join `PriceCollectionAttempts` on `WatchedInstrumentId` + `ScheduledFor` to audit the attempts behind each observation:
+Consecutive `ScheduledFor` rows differ by the effective sampling interval; identical `Bid`/`Ask` across the two rows is expected when the price is unchanged. Join `PriceCollectionAttempts` on `WatchedInstrumentId` + `ScheduledFor` to audit recent attempts while they remain in the retention window:
 
 ```sql
 SELECT a.ScheduledFor, a.Outcome, a.ErrorCode, a.AttemptedAt, a.InvocationId
