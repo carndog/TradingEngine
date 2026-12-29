@@ -2,6 +2,7 @@
   <ItemGroup>
     <EmbeddedResource Include="MonitoringRules/Xml/chart-analysis-definition.xsd" />
     <EmbeddedResource Include="MarketSessions/exchange-calendars.json" />
+    <EmbeddedResource Include="Persistence/RetainCollectionAttempts.sql" />
     <InternalsVisibleTo Include="TradingEngine.Infrastructure.Tests" />
     <InternalsVisibleTo Include="TradingEngine.Infrastructure.IntegrationTests" />
   </ItemGroup>

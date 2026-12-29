@@ -703,6 +703,136 @@ public sealed class PriceCollectionPersistenceTests
         }
     }
 
+    [Test]
+    public async Task RunAsync_ExpiredAttemptsAndCutoffTies_PreservesPricesAndLatestState()
+    {
+        Guid active = await InsertInstrumentAsync("KEEP", "Monitored", null);
+        Guid inactive = await InsertInstrumentAsync("PAUSED", "Configured", null);
+        Guid unseen = await InsertInstrumentAsync("EMPTY", "Configured", null);
+        Instant cutoff = Instant.FromUtc(2024, 7, 1, 0, 0);
+        Instant now = cutoff + Duration.FromDays(30);
+        Instant old = cutoff - Duration.FromTicks(1);
+        CollectionAttemptRetention retention = new(ConnectionStringFor());
+        await using TradingEngineDbContext context = CreateContext();
+        SqlServerPriceObservationStore store = new(context);
+        CancellationToken token = CancellationToken.None;
+        foreach (Instant slot in new[] { old - Duration.FromDays(1), old })
+        {
+            await store.TryRecordObservationAndAttemptAsync(
+                CreateObservation(active, slot),
+                CreateAttempt(active, slot, PriceCollectionOutcome.Observed, null, slot), token);
+        }
+
+        await store.RecordAttemptAsync(CreateAttempt(
+            active, cutoff, PriceCollectionOutcome.SkippedMarketClosed, null, cutoff), token);
+        await store.RecordAttemptAsync(CreateAttempt(
+            active, cutoff, PriceCollectionOutcome.Throttled, null, cutoff + Duration.FromTicks(1)), token);
+        await store.RecordAttemptAsync(CreateAttempt(
+            inactive, old - Duration.FromDays(1), PriceCollectionOutcome.Failed, null, old), token);
+        foreach (int suffix in new[] { 1, 2 })
+        {
+            context.PriceCollectionAttempts.Add(new PriceCollectionAttemptRow
+            {
+                Id = Guid.Parse($"00000000-0000-0000-0000-{suffix:D12}"),
+                WatchedInstrumentId = inactive,
+                ScheduledFor = old,
+                AttemptedAt = old,
+                RecordedAt = old,
+                InvocationId = Guid.NewGuid(),
+                Outcome = PriceCollectionOutcome.PriceUnavailable.ToString(),
+                ErrorCode = $"tie-{suffix}"
+            });
+        }
+
+        await context.SaveChangesAsync();
+        Guid[] ids = [active, inactive, unseen, active];
+        IReadOnlyDictionary<Guid, PriceCollectionAttempt> before = await store.GetLatestAttemptsAsync(ids, token);
+        PriceObservationRow[] prices = await context.PriceObservations.AsNoTracking()
+            .Where(row => row.WatchedInstrumentId == active).OrderBy(row => row.Id).ToArrayAsync();
+
+        (long eligible, long removed, long remaining) = await retention.RunAsync(now, 0, token);
+        int previewCount = AttemptCountFor(active);
+        (long _, long deleted, long backlog) = await retention.RunAsync(now, 1, token);
+        (long _, long repeated, long _) = await retention.RunAsync(now, 1, token);
+        IReadOnlyDictionary<Guid, PriceCollectionAttempt> after = await store.GetLatestAttemptsAsync(ids, token);
+        PriceObservationRow[] retained = await context.PriceObservations.AsNoTracking()
+            .Where(row => row.WatchedInstrumentId == active).OrderBy(row => row.Id).ToArrayAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((eligible, removed, remaining), Is.EqualTo((4L, 0L, 4L)));
+            Assert.That(previewCount, Is.EqualTo(4));
+            Assert.That((deleted, backlog, repeated), Is.EqualTo((4L, 0L, 0L)));
+            Assert.That(AttemptCountFor(active), Is.EqualTo(2));
+            Assert.That(AttemptCountFor(inactive), Is.EqualTo(1));
+            Assert.That(after, Is.EqualTo(before));
+            Assert.That(after.ContainsKey(unseen), Is.False);
+            Assert.That(after[active].Outcome, Is.EqualTo(PriceCollectionOutcome.Throttled));
+            Assert.That(after[inactive].ErrorCode, Is.EqualTo("tie-2"));
+            Assert.That(prices, Has.Length.EqualTo(2));
+            Assert.That(retained, Is.EqualTo(prices).UsingPropertiesComparer());
+        });
+
+        bool recorded = await store.TryRecordObservationAndAttemptAsync(
+            CreateObservation(active, Slot), CreateObservedAttempt(active, Slot), token);
+        Assert.That(recorded, Is.True);
+        Assert.That(ObservationCountFor(active), Is.EqualTo(3));
+    }
+
+    [Test]
+    public async Task RunAsync_BoundedBacklogAndConcurrentInsert_ResumesWithoutDeletingNewAttempt()
+    {
+        Guid id = await InsertInstrumentAsync("BACKLOG", "Monitored", null);
+        Instant now = Instant.FromUtc(2024, 1, 1, 0, 0);
+        CollectionAttemptRetention retention = new(ConnectionStringFor());
+        await using TradingEngineDbContext context = CreateContext();
+        await context.Database.ExecuteSqlAsync($"""
+            INSERT dbo.PriceCollectionAttempts
+                (Id, WatchedInstrumentId, ScheduledFor, AttemptedAt, RecordedAt, Outcome, InvocationId)
+            SELECT TOP (2001) NEWID(), {id}, '20230101', '20230101', '20230101', 'Observed', NEWID()
+            FROM sys.all_objects AS a CROSS JOIN sys.all_objects AS b
+            """);
+        SqlServerPriceObservationStore store = new(context);
+        CancellationToken token = CancellationToken.None;
+
+        (long _, long first, long pending) = await retention.RunAsync(now, 1, token);
+        Task<(long Eligible, long Removed, long Remaining)> resume = retention.RunAsync(now, 2, token);
+        await store.RecordAttemptAsync(CreateAttempt(id, now, PriceCollectionOutcome.Throttled, null, now), token);
+        await resume;
+        await retention.RunAsync(now, 1, token);
+        IReadOnlyDictionary<Guid, PriceCollectionAttempt> latest = await store.GetLatestAttemptsAsync([id], token);
+
+        Assert.That((first, pending), Is.EqualTo((1000L, 1000L)));
+        Assert.That(AttemptCountFor(id), Is.EqualTo(1));
+        Assert.That(latest[id].RecordedAt, Is.EqualTo(now));
+    }
+
+    [Test]
+    public async Task RunAsync_AnotherWorkerOwnsLock_RefusesOverlapAndAllowsLaterPreview()
+    {
+        CollectionAttemptRetention retention = new(ConnectionStringFor());
+        Instant now = Instant.FromUtc(2023, 1, 1, 0, 0);
+        await using SqlConnection owner = new(ConnectionStringFor());
+        await owner.OpenAsync();
+        await using SqlCommand command = owner.CreateCommand();
+        command.CommandText = """
+            EXEC sys.sp_getapplock @Resource = 'PriceCollectionAttemptRetention',
+                @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 0;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        SqlException? error = await Assert.ThrowsAsync<SqlException>(
+            async () => await retention.RunAsync(now, 1, CancellationToken.None));
+        command.CommandText = """
+            EXEC sys.sp_releaseapplock @Resource = 'PriceCollectionAttemptRetention', @LockOwner = 'Session';
+            """;
+        await command.ExecuteNonQueryAsync();
+        (long _, long removed, long _) = await retention.RunAsync(now, 0, CancellationToken.None);
+
+        Assert.That(error?.Number, Is.EqualTo(51002));
+        Assert.That(removed, Is.Zero);
+    }
+
     private static ScheduledPriceObservation CreateObservation(Guid instrumentId, Instant slot)
     {
         return new ScheduledPriceObservation(

@@ -57,6 +57,10 @@ internal sealed class PriceCollectionAttemptRowConfiguration
         builder.HasIndex(row => new { row.WatchedInstrumentId, row.ScheduledFor })
             .HasDatabaseName("IX_PriceCollectionAttempts_WatchedInstrumentId_ScheduledFor");
 
+        builder.HasIndex(row => new { row.WatchedInstrumentId, row.RecordedAt, row.ScheduledFor, row.Id })
+            .IsDescending(false, true, true, true)
+            .HasDatabaseName("IX_PriceCollectionAttempts_Instrument_Latest");
+
         builder.HasIndex(row => row.InvocationId)
             .HasDatabaseName("IX_PriceCollectionAttempts_InvocationId");
 
